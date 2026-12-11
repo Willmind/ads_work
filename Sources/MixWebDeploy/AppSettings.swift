@@ -36,16 +36,22 @@ enum RemoteAction: String {
     case test
     case branches
     case syncBranches
+    case status
     case deploy
+    case pullCurrent
+
+    var updatesBranch: Bool { self == .deploy || self == .pullCurrent }
 
     var displayName: String {
         switch self {
+        case .status: return "读取服务器状态"
         case .test:
             return "检查连接"
         case .branches:
             return "刷新分支"
         case .syncBranches:
             return "同步远程"
+        case .pullCurrent: return "拉取当前分支"
         case .deploy:
             return "切换并拉取"
         }
@@ -55,22 +61,25 @@ enum RemoteAction: String {
 extension RemoteAction {
     var stages: [RunStage] {
         switch self {
+        case .status: return [.connect, .project, .check, .complete]
         case .test: return [.connect, .complete]
         case .branches: return [.connect, .project, .branches, .complete]
         case .syncBranches: return [.connect, .project, .fetch, .branches, .complete]
-        case .deploy: return [.connect, .project, .fetch, .check, .checkout, .pull, .complete]
+        case .pullCurrent: return [.connect, .project, .verifyBranch, .check, .pull, .complete]
+        case .deploy: return [.connect, .project, .verifyBranch, .fetch, .check, .checkout, .pull, .complete]
         }
     }
 }
 
 enum RunStage: String {
-    case connect, project, fetch, branches, check, checkout, pull, complete
-    case localCheck, build, artifact, backup, replace, download, archive
+    case connect, project, verifyBranch, fetch, branches, check, checkout, pull, complete
+    case localCheck, mainDependencies, mainBuild, build, artifact, backup, replace, download, archive
 
     var title: String {
         switch self {
         case .connect: return "连接服务器"
         case .project: return "进入项目"
+        case .verifyBranch: return "核对当前分支"
         case .fetch: return "同步远程"
         case .branches: return "读取分支"
         case .check: return "检查工作区"
@@ -78,6 +87,8 @@ enum RunStage: String {
         case .pull: return "拉取代码"
         case .complete: return "完成"
         case .localCheck: return "检查本地项目"
+        case .mainDependencies: return "准备主分支依赖"
+        case .mainBuild: return "打包最新主分支"
         case .build: return "打包当前分支"
         case .artifact: return "校验产物"
         case .backup: return "备份原文件"

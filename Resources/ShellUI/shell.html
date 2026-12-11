@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN" class="shell-page">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <title>壳打包</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="server.css">
+  <link rel="stylesheet" href="shell.css">
+  <script type="module" src="shell.js"></script>
+</head>
+<body>
+<header class="app-header">
+  <div class="header-inner">
+    <div class="brand"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="icons.svg#package"/></svg><div><h1>壳打包</h1><p>选择分支、准备资源与构建 Mac 安装包</p></div></div>
+    <span id="phase" class="local-badge" role="status">正在读取项目…</span>
+  </div>
+</header>
+<main class="workspace">
+  <section aria-labelledby="projectTitle">
+    <div class="section-heading"><h2 id="projectTitle"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#folder"/></svg>项目与版本</h2><span id="revision" class="section-aside"></span></div>
+    <fieldset class="card target-card" disabled>
+      <div class="field-pair">
+        <div class="shell-field">
+          <label for="branch">代码分支</label>
+          <div class="field-controls">
+            <button id="branch" class="select-trigger" aria-haspopup="dialog" aria-controls="branches" title="搜索并选择代码分支"><span>选择分支</span><svg class="icon" aria-hidden="true"><use href="icons.svg#search"/></svg></button>
+            <button data-action="fetch" title="从 origin 更新远端分支列表并重新读取提交"><svg class="icon" aria-hidden="true"><use href="icons.svg#refresh-cw"/></svg>同步远程</button>
+          </div>
+        </div>
+        <div class="shell-field">
+          <label for="version">软件版本</label>
+          <div class="field-controls">
+            <input id="version" data-field="version" maxlength="48" autocomplete="off" spellcheck="false" placeholder="例如 8.12.23">
+            <button id="bumpVersion" type="button" title="将最后一位加一">+1</button>
+          </div>
+        </div>
+      </div>
+      <details class="disclosure-card settings-disclosure project-disclosure" id="shellProjectFold">
+        <summary aria-label="项目目录" aria-describedby="sourceHint">
+          <span><svg class="icon" aria-hidden="true"><use href="icons.svg#folder-open"/></svg>项目目录</span>
+          <small id="sourceHint" class="helper"></small>
+          <svg class="icon chevron" aria-hidden="true"><use href="icons.svg#chevron-right"/></svg>
+        </summary>
+        <div class="shell-field">
+          <label for="project">本地项目</label>
+          <div class="field-controls">
+            <input id="project" readonly placeholder="选择 mix_application 项目">
+            <button data-action="selectProject"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="icons.svg#folder-open"/></svg>选择…</button>
+            <button data-action="inspect" class="text-button">重新读取</button>
+          </div>
+        </div>
+      </details>
+    </fieldset>
+  </section>
+
+  <section aria-labelledby="assetsTitle">
+    <div class="section-heading">
+      <h2 id="assetsTitle"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#layers"/></svg>随包资源</h2>
+      <div class="access" title="显示工具最近一次读取后台的结果。导入清单不会验证登录状态。"><span id="jsAccess"></span><span id="kernelAccess"></span></div>
+    </div>
+    <div class="card target-card resources-card">
+      <div class="resource-overview">
+        <div class="resource-line"><span>Client JS</span><span class="summary" aria-live="polite" aria-atomic="true" id="jsSummary"></span></div>
+        <div class="resource-line"><span>Chrome</span><span class="summary" aria-live="polite" aria-atomic="true" id="kernelSummary"></span></div>
+        <div class="resource-line"><span>browserKey</span><strong id="keySummary"></strong></div>
+      </div>
+      <details class="disclosure-card settings-disclosure" id="customResources">
+        <summary><span><svg class="icon" aria-hidden="true"><use href="icons.svg#settings-2"/></svg>自定义随包资源</span><svg class="icon chevron" aria-hidden="true"><use href="icons.svg#chevron-right"/></svg></summary>
+        <fieldset class="resource-fields" disabled>
+          <div class="shell-field">
+            <span class="field-caption">Client JS</span>
+            <div class="segmented" role="tablist" aria-label="JS 来源" data-group="jsMode">
+              <button role="tab" data-value="latest" aria-selected="true">最新正式版</button>
+              <button role="tab" data-value="catalog" hidden>清单版本</button>
+              <button role="tab" data-value="local">本地文件</button>
+              <button role="tab" data-value="current">沿用分支</button>
+            </div>
+          </div>
+          <div class="shell-field" id="localRow" hidden>
+            <label for="jsFile">本地文件</label>
+            <div class="field-controls">
+              <input readonly id="jsFile" placeholder="选择本地 JS 文件，或从 JS 历史中选取">
+              <select id="jsRecords" aria-label="JS 历史"></select>
+              <button data-action="selectJS"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="icons.svg#folder-open"/></svg>选择…</button>
+            </div>
+          </div>
+          <div class="shell-field">
+            <span class="field-caption">Chrome</span>
+            <div class="field-controls option-controls">
+              <div class="segmented" role="tablist" aria-label="内核来源" data-group="kernelMode">
+                <button role="tab" data-value="latest" aria-selected="true">最新内核</button>
+                <button role="tab" data-value="chosen">指定版本</button>
+                <button role="tab" data-value="current">沿用本机</button>
+              </div>
+              <select id="kernel" data-field="kernel" aria-label="内核版本" hidden></select>
+            </div>
+          </div>
+          <div class="shell-field">
+            <label for="key">browserKey</label>
+            <div class="field-controls option-controls">
+              <input id="key" data-field="key" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="8 位日期">
+              <button data-action="autoKey" class="text-button" title="取所选 Mac 内核中较新的构建日期">自动填入</button>
+              <label class="check extra"><input type="checkbox" data-field="allPlatforms">同时准备 Windows 和 Linux 内核</label>
+            </div>
+          </div>
+          <div class="advanced-actions">
+            <label class="notify-check" title="接收 macOS 同步结果通知"><input type="checkbox" data-field="notifyOnSync">完成时通知</label>
+            <button data-action="importCatalog"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#file-input"/></svg>导入清单…</button>
+            <button id="manualAdmin" class="text-button">查看后台</button>
+          </div>
+        </fieldset>
+      </details>
+      <div class="action-row sync-row">
+        <div id="syncInfo">
+          <p class="helper" id="syncTime"></p>
+          <div id="syncStatus" hidden>
+            <div class="sync-label">
+              <div class="sync-stage" role="status" aria-atomic="true"><span id="syncLead" hidden>后台同步中</span><span id="syncMessage"></span></div>
+              <span id="syncCount"></span>
+            </div>
+            <progress id="syncProgress" aria-label="同步资源进度" max="1" value="0"></progress>
+          </div>
+        </div>
+        <div class="button-group">
+          <button data-action="showAdmin" class="text-button" hidden>查看后台</button>
+          <button data-action="sync" title="在后台检查登录，读取正式版 JS 和所选平台的 Chrome 资源信息"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#refresh-cw"/></svg>同步资源</button>
+          <button data-action="retrySync" hidden>重试同步</button>
+          <button data-action="cancelSync" class="danger" hidden>取消同步</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="buildTitle">
+    <div class="section-heading"><h2 id="buildTitle"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#package"/></svg>Mac 构建</h2>
+      <button id="showHistory" class="text-button" aria-haspopup="dialog"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#history"/></svg>打包历史</button>
+    </div>
+    <fieldset class="card target-card build-card" disabled>
+      <div class="shell-field">
+        <span class="field-caption" id="architectureLabel">目标架构</span>
+        <div class="field-controls architecture-options" role="group" aria-labelledby="architectureLabel">
+          <label class="check"><input type="checkbox" data-field="arm">Apple Silicon</label>
+          <label class="check"><input type="checkbox" data-field="intel">Intel</label>
+        </div>
+      </div>
+      <div class="shell-field signing-field">
+        <span class="field-caption" id="signingLabel">签名方式</span>
+        <div class="signing-options">
+          <div class="segmented" role="tablist" aria-labelledby="signingLabel" aria-describedby="signHint" data-group="official">
+            <button role="tab" data-value="false" aria-selected="true">本地签名</button>
+            <button role="tab" data-value="true">正式签名与公证</button>
+          </div>
+          <p class="helper" id="signHint"></p>
+        </div>
+        <div class="button-group">
+          <button type="button" id="moreBuild" class="menu-toggle" aria-haspopup="menu" aria-controls="buildMenu" aria-expanded="false">
+            更多操作<svg class="icon" aria-hidden="true"><use href="icons.svg#chevron-right"/></svg>
+          </button>
+          <div id="buildMenu" class="menu-surface" role="menu" aria-labelledby="moreBuild" hidden>
+            <button type="button" role="menuitem" tabindex="-1" data-action="check" title="检查 Node、依赖、内核文件和签名证书，不生成安装包。"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="icons.svg#list-checks"/></svg>检查打包环境</button>
+            <button type="button" role="menuitem" tabindex="-1" data-action="prepare" title="将 JS、内核及版本配置导出到独立目录，不修改原项目，也不生成安装包。"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="icons.svg#download"/></svg>仅导出资源</button>
+          </div>
+          <button data-action="build" class="primary" title="自动准备资源并构建 Mac 安装包（⌘ Return）"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#package"/></svg>一键打包</button>
+        </div>
+      </div>
+    </fieldset>
+  </section>
+
+  <details class="card disclosure-card" id="shellLogFold">
+    <summary><span><svg class="icon" aria-hidden="true"><use href="icons.svg#square-terminal"/></svg>执行日志</span><svg class="icon chevron" aria-hidden="true"><use href="icons.svg#chevron-right"/></svg></summary>
+    <div class="disclosure-content">
+      <div class="log-tools">
+        <span id="runStatus" class="heading-hint"></span>
+        <button data-action="cancel" class="danger" hidden>停止</button><button data-action="retry" hidden>重试</button>
+        <button data-action="open" disabled><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#folder-open"/></svg>打开输出目录</button>
+      </div>
+      <pre id="log" class="workspace-log" data-empty="true">执行日志会显示在这里。</pre>
+    </div>
+  </details>
+
+  <footer>每次构建和资源导出都单独保存在项目的 out/壳打包 目录。<span class="version" id="appVersion"></span></footer>
+</main>
+<dialog id="branches" class="branch-dialog" aria-labelledby="branchTitle">
+  <div class="dialog-heading"><h2 id="branchTitle">选择代码分支</h2><button class="dialog-close text-button" aria-label="关闭分支选择"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#x"/></svg></button></div>
+  <div class="search-field"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#search"/></svg><input id="search" type="search" aria-label="搜索分支" placeholder="搜索本地或 origin 分支…" autocomplete="off"></div>
+  <div class="branch-meta"><span id="branchCount"></span><span>选择分支不会切换本地工作区</span></div>
+  <div id="results" class="branch-results"></div><div id="noBranch" class="empty-state branch-empty" hidden><div class="empty-icon"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="icons.svg#search"/></svg></div><strong>没有匹配的分支</strong><p>试试其他关键词。</p></div>
+</dialog>
+<dialog id="history" class="branch-dialog" aria-labelledby="historyTitle">
+  <div class="dialog-heading"><h2 id="historyTitle">打包历史</h2><button class="dialog-close text-button" aria-label="关闭打包历史"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#x"/></svg></button></div>
+  <div id="records"></div><div id="noHistory" class="empty-state branch-empty"><div class="empty-icon"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="icons.svg#history"/></svg></div><strong>暂无打包记录</strong><p>打包或导出资源后，记录会显示在这里。</p></div>
+</dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

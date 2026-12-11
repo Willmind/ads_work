@@ -4,10 +4,12 @@ import WebKit
 final class MacWebAssets: NSObject, WKURLSchemeHandler {
     static let page = URL(string: "adswork://app/index.html")!
     static let serverPage = URL(string: "adswork://app/server.html")!
+    static let shellPage = URL(string: "adswork://app/shell.html")!
     let root: URL
     private let types = ["index.html": "text/html", "styles.css": "text/css", "app.js": "text/javascript", "build-directory.js": "text/javascript",
                          "bridge.js": "text/javascript", "preview.js": "text/javascript", "motion.js": "text/javascript", "logo.svg": "image/svg+xml", "icons.svg": "image/svg+xml",
-                         "server.html": "text/html", "server.js": "text/javascript", "server.css": "text/css"]
+                         "server.html": "text/html", "server.js": "text/javascript", "server.css": "text/css",
+                         "shell.html": "text/html", "shell.js": "text/javascript", "shell.css": "text/css"]
 
     init(root: URL) { self.root = root }
 

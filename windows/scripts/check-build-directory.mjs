@@ -28,6 +28,8 @@ try {
     window.setDirectoryBusy = busy => { state.busy = busy; listeners.forEach(listener => listener({ data: { type: 'event', event: 'state', data: structuredClone(state) } })); };
   });
   await page.goto(`${process.env.UI_PREVIEW_URL || 'http://127.0.0.1:18450'}/index.html`);
+  await page.waitForSelector('html[data-ready=true]');
+  await page.locator('#buildFold > summary').click();
   await page.waitForSelector('#buildFiles tr');
   check(await page.locator('#buildFiles tr').count() === 1, '初始真实目录列表入口');
   await page.evaluate(() => window.directoryMock.files.push({ name: 'chunks/<img src=x onerror=alert(1)>.js', size: 2048, modifiedAt: new Date().toISOString() }));
@@ -38,6 +40,7 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('#buildFiles tr').length === 1);
   check(true, '外部删除自动刷新');
   check(await page.evaluate(() => window.directoryMock.requests.filter(r => r.action === 'saveSettings').length === 0), '自动读取不保存配置或触发构建');
+  await page.locator('#projectFold > summary').click();
   await page.locator('#projectPath').fill('C:\\other\\mix_client');
   await page.waitForFunction(() => document.querySelector('#buildDirectoryPath').textContent.startsWith('C:\\other'));
   check(await page.evaluate(() => window.directoryMock.requests.filter(r => r.action === 'buildFiles').at(-1).args.projectPath === 'C:\\other\\mix_client'), '项目输入变化更新读取目标');

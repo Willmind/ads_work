@@ -4,6 +4,7 @@ import { refreshFeedback } from './motion.js';
 export function createBuildDirectory({ getProjectPath, isBusy, formatDate, notify }) {
   const $ = selector => document.querySelector(selector);
   let running = false;
+  let active = true;
   let readPromise;
   let timer;
   let copiedTimer;
@@ -45,7 +46,7 @@ export function createBuildDirectory({ getProjectPath, isBusy, formatDate, notif
       copied = key; clearTimeout(copiedTimer);
       copiedTimer = setTimeout(() => { copied = undefined; setBusy(); }, 2000);
       notify(result.message || 'JS 文件已复制，可粘贴到文件夹');
-    } catch (error) { notify(error.message); void refresh(); }
+    } catch (error) { notify(error.message, 'failure'); void refresh(); }
     finally { copying = undefined; setBusy(); }
   }
 
@@ -62,7 +63,9 @@ export function createBuildDirectory({ getProjectPath, isBusy, formatDate, notif
       $('#buildDirectoryMessage').classList.toggle('field-error', !!error);
       $('#buildFilesTable').hidden = files.length === 0;
       $('#buildFilesEmpty').hidden = files.length !== 0;
-      $('#buildFilesEmpty').textContent = error ? '请检查本地项目路径及目录权限。' : 'build 中暂无 JS 文件';
+      $('#buildFilesEmpty').dataset.tone = error ? 'failure' : 'idle';
+      $('#buildFilesEmpty use').setAttribute('href', error ? 'icons.svg#circle-x' : 'icons.svg#folder-open');
+      $('#buildFilesEmpty strong').textContent = error ? '请检查本地项目路径及目录权限。' : 'build 中暂无 JS 文件';
       const body = $('#buildFiles'); body.replaceChildren();
       for (const file of files) {
         const row = document.createElement('tr');
@@ -78,7 +81,7 @@ export function createBuildDirectory({ getProjectPath, isBusy, formatDate, notif
   }
 
   function refresh() {
-    if (!running) return Promise.resolve();
+    if (!running || !active) return Promise.resolve();
     if (readPromise) return readPromise;
     clearTimeout(timer);
     const projectPath = getProjectPath().trim();
@@ -90,7 +93,7 @@ export function createBuildDirectory({ getProjectPath, isBusy, formatDate, notif
         if (projectPath === getProjectPath().trim()) { loadedProject = projectPath; render(undefined, error.message); }
       } finally {
         readPromise = undefined;
-        if (running) timer = setTimeout(refresh, projectPath !== getProjectPath().trim() ? 0 : document.hidden ? 5000 : 1000);
+        if (running && active) timer = setTimeout(refresh, projectPath !== getProjectPath().trim() ? 0 : document.hidden ? 5000 : 1000);
       }
     })();
     return readPromise;
@@ -103,5 +106,14 @@ export function createBuildDirectory({ getProjectPath, isBusy, formatDate, notif
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); });
   window.addEventListener('pagehide', () => { running = false; clearTimeout(timer); clearTimeout(copiedTimer); });
-  return { start() { running = true; void refresh(); }, refresh, setBusy };
+  return {
+    start() { running = true; void refresh(); },
+    setActive(value) {
+      if (active === value) return;
+      active = value;
+      clearTimeout(timer);
+      if (active) void refresh();
+    },
+    refresh, setBusy
+  };
 }

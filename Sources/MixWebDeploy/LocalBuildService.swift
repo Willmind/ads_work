@@ -35,7 +35,7 @@ struct LocalBuildService {
     private let files = FileManager.default
     let cancellation: LocalBuildCancellation
     // Paths are supplied via Process.currentDirectoryURL, never shell interpolation.
-    static let buildCommand = #"""
+    static let nodeEnvironment = #"""
     export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
     if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
         export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
@@ -48,8 +48,8 @@ struct LocalBuildService {
         echo '找不到 Node.js/npm，请先安装 Node.js 或设置 nvm 的 default 版本。' >&2
         exit 127
     fi
-    exec npm run buildLb
     """#
+    static let buildCommand = nodeEnvironment + "\nexec npm run buildLb"
 
     func run(settings: LocalBuildSettings, installAfterBuild: Bool = true, onEvent: (LocalBuildEvent) -> Void) throws -> LocalBuildResult {
         onEvent(.stage(.localCheck))
@@ -68,7 +68,7 @@ struct LocalBuildService {
         let branch = try process.run("/usr/bin/git", ["branch", "--show-current"], in: project)
         guard !branch.isEmpty else { throw LocalBuildError.message("当前处于 detached HEAD，请先切换到本地分支。") }
         let revision = try process.run("/usr/bin/git", ["rev-parse", "HEAD"], in: project)
-        onEvent(.message("当前分支：\(branch) · \(revision.prefix(8))；包含本地未提交修改。"))
+        onEvent(.message("本次打包使用 \(branch) · \(revision.prefix(8)) 的本地工作区。"))
 
         let build = project.appendingPathComponent("build", isDirectory: true)
         guard build.resolvingSymlinksInPath() != library.resolvingSymlinksInPath() else {
@@ -96,15 +96,7 @@ struct LocalBuildService {
                   try process.run("/usr/bin/git", ["rev-parse", "HEAD"], in: project) == revision else {
                 throw LocalBuildError.message("打包期间分支或提交发生变化，已停止替换，请重新打包。")
             }
-            let candidates = try artifacts(in: build)
-            guard candidates.count == 1, let artifact = candidates.first else {
-                throw LocalBuildError.message("本次打包应生成唯一的 *_main.min.js（或 main.min.js），实际找到 \(candidates.count) 个；未替换目标。")
-            }
-            guard (try artifact.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0 > 0 else {
-                throw LocalBuildError.message("本次产物为空，未替换目标。")
-            }
-            let checksum = try JSFile.inspect(artifact).sha256
-            onEvent(.message("本次产物：\(artifact.lastPathComponent) · SHA-256 \(checksum)"))
+            let (artifact, checksum) = try verifiedArtifact(in: build, onEvent: onEvent)
             // Restore historic versions before installing. Keep this run's version fresh.
             try restore(stash: stash, build: build, excluding: artifact.lastPathComponent)
             try cancellation.check()
@@ -123,7 +115,20 @@ struct LocalBuildService {
         }
     }
 
-    private func artifacts(in build: URL) throws -> [URL] {
+    func verifiedArtifact(in build: URL, onEvent: (LocalBuildEvent) -> Void) throws -> (URL, String) {
+        let candidates = try artifacts(in: build)
+        guard candidates.count == 1, let artifact = candidates.first else {
+            throw LocalBuildError.message("本次打包应生成唯一的 *_main.min.js（或 main.min.js），实际找到 \(candidates.count) 个；未替换目标。")
+        }
+        guard (try artifact.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0 > 0 else {
+            throw LocalBuildError.message("本次产物为空，未替换目标。")
+        }
+        let checksum = try JSFile.inspect(artifact).sha256
+        onEvent(.message("本次产物：\(artifact.lastPathComponent) · SHA-256 \(checksum)"))
+        return (artifact, checksum)
+    }
+
+    func artifacts(in build: URL) throws -> [URL] {
         try files.contentsOfDirectory(at: build, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             .filter { $0.lastPathComponent == "main.min.js" || $0.lastPathComponent.hasSuffix("_main.min.js") }
             .map { url in

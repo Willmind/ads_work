@@ -7,6 +7,7 @@ struct JSFileInfo: Sendable {
     let sha256: String
     let md5: String
     let size: Int
+    let headerVersion: String?
 }
 
 enum JSFile {
@@ -44,10 +45,13 @@ enum JSFile {
                 throw LocalBuildError.message("JavaScript 语法校验失败，请确认选择的是完整的主 JS 文件。")
             }
         }
+        let header = String(decoding: data.prefix(256), as: UTF8.self)
+        let marker = header.range(of: #"(?i)AdsPower\s+v[0-9]+(?:\.[0-9]+)+"#, options: .regularExpression)
+        let version = marker.flatMap { header[$0].split(whereSeparator: { $0.isWhitespace }).last }
         return JSFileInfo(
             sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
             md5: Insecure.MD5.hash(data: data).map { String(format: "%02x", $0) }.joined(),
-            size: size
+            size: size, headerVersion: version.map(String.init)
         )
     }
 

@@ -48,7 +48,13 @@ while {[gets stdin command] >= 0} {
     } elseif {[string first "git checkout" $command] >= 0} {
         puts "\n__MWD_CHECKOUT_OK__"
     } elseif {[string first "git pull --ff-only" $command] >= 0} {
-        if {$scenario eq "pull-fail"} { puts "\n__MWD_PULL_FAIL__" } else { puts "\n__MWD_PULL_OK__" }
+        if {$scenario eq "pull-fail"} { puts "\n__MWD_PULL_FAIL__" } elseif {$scenario eq "changed-before-pull"} {
+            puts "\n__MWD_BRANCH_CHANGED__"
+        } else { puts "\n__MWD_PULL_OK__" }
+    } elseif {[string first "__MWD_REF__" $command] >= 0} {
+        if {$scenario in {pull-current changed-before-pull}} {
+            puts "\n__MWD_REF__:main:b7b8c9d"
+        } else { puts "\n__MWD_REF__:release/mock:b7b8c9d" }
     } elseif {[string first "rev-parse" $command] >= 0} {
         puts "\n__MWD_COMMIT__:a1b2c3d"
     } else {

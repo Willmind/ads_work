@@ -34,7 +34,7 @@ enum ConfigValidator {
             return "Jumpserver 菜单选项格式不正确。"
         }
 
-        if action == .deploy, !isValidBranch(settings.branch) {
+        if action.updatesBranch, (!isValidBranch(settings.branch) || settings.branch == "HEAD") {
             return "请输入有效的 Git 分支名。"
         }
 

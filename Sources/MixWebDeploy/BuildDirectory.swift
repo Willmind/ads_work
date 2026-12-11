@@ -137,7 +137,7 @@ enum BuildDirectory {
         catch let error as NSError where error.domain == NSCocoaErrorDomain && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) { return false }
     }
 
-    private static func requireDirectory(_ url: URL) throws {
+    static func requireDirectory(_ url: URL) throws {
         let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard values.isDirectory == true, values.isSymbolicLink != true else {
             throw LocalBuildError.message("build 及其子目录必须是普通目录，不能是符号链接。")

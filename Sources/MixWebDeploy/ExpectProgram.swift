@@ -50,7 +50,7 @@ if {$argc < 8} {
 }
 
 set action [lindex $argv 0]
-if {$action ni {test branches syncBranches deploy}} {
+if {$action ni {test branches syncBranches deploy pullCurrent status}} {
     fail 4 "不支持的操作"
 }
 set host [lindex $argv 1]
@@ -77,7 +77,7 @@ if {![regexp {^[A-Za-z0-9._@+-]+$} $username]} {
 if {![regexp {^/[A-Za-z0-9._/-]+$} $project] || [string first ".." $project] >= 0} {
     fail 3 "项目目录格式不正确"
 }
-if {$action eq "deploy" && ![regexp {^[A-Za-z0-9._/-]+$} $branch]} {
+if {$action in {deploy pullCurrent} && ($branch eq "HEAD" || ![regexp {^[A-Za-z0-9._/][A-Za-z0-9._/-]*$} $branch])} {
     fail 3 "Git 分支名格式不正确"
 }
 
@@ -155,6 +155,27 @@ expect {
     eof { fail 23 "SSH 连接提前关闭" }
 }
 
+if {$action in {status deploy pullCurrent}} {
+    if {$action eq "status"} { stage check } else { stage verifyBranch }
+    set query {if sha=$(sudo -n git rev-parse --short HEAD) && ref=$(sudo -n git rev-parse --symbolic-full-name HEAD); then printf '\n__MWD_REF__:%s:%s\n' "${ref#refs/heads/}" "$sha"; else printf '\n__MWD_REF_FAIL__\n'; fi}
+    send -- "$query\r"
+    expect {
+        -re {\r?\n__MWD_REF__:([^:\r\n]+):([0-9a-f]{7,40})\r?\n} {
+            set actualBranch $expect_out(1,string)
+            if {$action eq "status"} {
+                puts "__MWD_REF__:$actualBranch:$expect_out(2,string)"
+                complete
+            }
+            if {$action eq "pullCurrent" && $actualBranch ne $branch} {
+                fail 49 "服务器当前分支已变化，请重新读取服务器状态并确认目标分支。"
+            }
+        }
+        -re {\r?\n__MWD_REF_FAIL__\r?\n} { fail 48 "读取服务器分支失败" }
+        timeout { fail 47 "读取服务器状态超时" }
+        eof { fail 23 "SSH 连接提前关闭" }
+    }
+}
+
 set timeout 120
 if {$action in {syncBranches deploy}} {
     stage fetch
@@ -207,21 +228,24 @@ expect {
     eof { fail 23 "SSH 连接提前关闭" }
 }
 
-stage checkout
-set checkoutCommand [format {if sudo -n git show-ref --verify --quiet 'refs/heads/%s'; then sudo -n git checkout '%s'; elif sudo -n git show-ref --verify --quiet 'refs/remotes/origin/%s'; then sudo -n git checkout --track 'origin/%s'; else false; fi && printf '\n__MWD_CHECKOUT_OK__\n' || printf '\n__MWD_CHECKOUT_FAIL__\n'} $branch $branch $branch $branch]
-send -- "$checkoutCommand\r"
-expect {
-    "__MWD_CHECKOUT_OK__" { }
-    "__MWD_CHECKOUT_FAIL__" { fail 43 "切换分支失败，请确认远程分支存在" }
-    -re {(?i)sudo:.*password.*required} { fail 33 "远程 sudo 需要密码" }
-    timeout { fail 44 "切换分支超时" }
-    eof { fail 23 "SSH 连接提前关闭" }
+if {$action eq "deploy" && $actualBranch ne $branch} {
+    stage checkout
+    set checkoutCommand [format {if sudo -n git show-ref --verify --quiet 'refs/heads/%s'; then sudo -n git checkout '%s'; elif sudo -n git show-ref --verify --quiet 'refs/remotes/origin/%s'; then sudo -n git checkout --track 'origin/%s'; else false; fi && printf '\n__MWD_CHECKOUT_OK__\n' || printf '\n__MWD_CHECKOUT_FAIL__\n'} $branch $branch $branch $branch]
+    send -- "$checkoutCommand\r"
+    expect {
+        "__MWD_CHECKOUT_OK__" { }
+        "__MWD_CHECKOUT_FAIL__" { fail 43 "切换分支失败，请确认远程分支存在" }
+        -re {(?i)sudo:.*password.*required} { fail 33 "远程 sudo 需要密码" }
+        timeout { fail 44 "切换分支超时" }
+        eof { fail 23 "SSH 连接提前关闭" }
+    }
 }
 
 stage pull
-set pullCommand [format {sudo -n git pull --ff-only origin '%s' && printf '\n__MWD_PULL_OK__\n' || printf '\n__MWD_PULL_FAIL__\n'} $branch]
+set pullCommand [format {if ! ref=$(sudo -n git symbolic-ref -q HEAD) || test "$ref" != 'refs/heads/%s'; then printf '\n__MWD_BRANCH_CHANGED__\n'; elif sudo -n git pull --ff-only origin '%s'; then printf '\n__MWD_PULL_OK__\n'; else printf '\n__MWD_PULL_FAIL__\n'; fi} $branch $branch]
 send -- "$pullCommand\r"
 expect {
+    "__MWD_BRANCH_CHANGED__" { fail 49 "服务器当前分支无法确认或已变化，请重新读取服务器状态。" }
     "__MWD_PULL_OK__" { }
     "__MWD_PULL_FAIL__" { fail 45 "git pull --ff-only 失败，服务器分支可能已产生分叉" }
     -re {(?i)sudo:.*password.*required} { fail 33 "远程 sudo 需要密码" }

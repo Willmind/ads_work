@@ -7,16 +7,28 @@ struct LocalWebView: NSViewRepresentable {
     @ObservedObject var model: LocalBuildModel
     @ObservedObject var remote: AppModel
 
-    func makeCoordinator() -> MacWebBridge { MacWebBridge(model: model, remoteBusy: { remote.isRunning }) }
+    @ObservedObject var shell: ShellPackModel
+    let active: Bool
+    let useForShell: (URL) -> Void
+
+    func makeCoordinator() -> MacWebBridge {
+        MacWebBridge(model: model, remoteBusy: { remote.isRunning || shell.locked || shell.showConfirmation }, useForShell: useForShell)
+    }
 
     func makeNSView(context: Context) -> WKWebView {
         let root = Bundle.main.resourceURL!.appendingPathComponent("WebUI", isDirectory: true)
         let view = context.coordinator.makeWebView(assets: root)
         context.coordinator.observe(remote)
+        context.coordinator.observe(shell)
         return view
     }
 
-    func updateNSView(_ nsView: WKWebView, context: Context) { }
+    func updateNSView(_ nsView: WKWebView, context: Context) {
+        if context.coordinator.active != active {
+            context.coordinator.active = active
+            context.coordinator.publish()
+        }
+    }
 
     static func dismantleNSView(_ nsView: WKWebView, coordinator: MacWebBridge) {
         coordinator.detach()
@@ -27,25 +39,43 @@ struct LocalWebView: NSViewRepresentable {
 final class MacWebBridge: MacWebChannel {
     let model: LocalBuildModel
     private let remoteBusy: () -> Bool
+    private let useForShell: ((URL) -> Void)?
+    var active = true
+    private var foregroundObservation: AnyCancellable?
     private var lastSelection: UUID?
     private let confirmBuildClear: (String) -> Bool
     private var confirmingClear = false
     private var copyCancellation: LocalBuildCancellation?
     private let copyCache: BuildFileCopies
     private let pasteboard: NSPasteboard
-    private static let actions: Set<String> = ["state", "buildFiles", "copyBuildFile", "clearBuild", "saveSettings", "chooseProject", "chooseLibrary", "buildSave", "buildInstall", "download", "import", "install", "updateMetadata", "restore", "openArchive", "copyLog", "cancel"]
+    private static let actions: Set<String> = ["state", "refreshWorkspaceStatus", "buildFiles", "copyBuildFile", "clearBuild", "saveSettings", "chooseProject", "chooseLibrary", "buildSave", "buildInstall", "buildLatest", "download", "import", "install", "updateMetadata", "restore", "openArchive", "copyLog", "cancel", "useForShell"]
 
-    init(model: LocalBuildModel, remoteBusy: @escaping () -> Bool = { false }, confirmBuildClear: ((String) -> Bool)? = nil, copyCacheRoot: URL = BuildFileCopies.defaultRoot, pasteboard: NSPasteboard = .general) {
+    init(model: LocalBuildModel, remoteBusy: @escaping () -> Bool = { false }, confirmBuildClear: ((String) -> Bool)? = nil, copyCacheRoot: URL = BuildFileCopies.defaultRoot, pasteboard: NSPasteboard = .general, useForShell: ((URL) -> Void)? = nil) {
+        self.useForShell = useForShell
         self.model = model; self.remoteBusy = remoteBusy
         self.copyCache = BuildFileCopies(root: copyCacheRoot); self.pasteboard = pasteboard
         self.confirmBuildClear = confirmBuildClear ?? Self.confirmClear
         super.init(page: MacWebAssets.page, allowed: Self.actions)
         observe(model)
+        foregroundObservation = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.active, !self.model.isRunning else { return }
+                self.model.inspectWorkspace()
+            }
     }
 
     override func stopOperation() { copyCancellation?.cancel(); if model.isRunning { model.stop() } }
 
     override func handleAsync(_ action: String, args: [String: Any]) async throws -> [String: Any] {
+        if action == "refreshWorkspaceStatus" {
+            let configuration = model.settings
+            let issue = try await model.inspectWorkspace().value
+            guard configuration == model.settings else { throw LocalBuildError.message("工作区已变化，请重新刷新状态。") }
+            var reply: [String: Any] = ["snapshot": snapshot()]
+            if let issue { reply["message"] = issue }
+            return reply
+        }
         guard action == "copyBuildFile" else { return try handle(action, args: args) }
         guard !model.isRunning, !remoteBusy(), !confirmingClear, copyCancellation == nil else {
             throw LocalBuildError.message("当前操作尚未结束，请稍后重试。")
@@ -69,6 +99,7 @@ final class MacWebBridge: MacWebChannel {
     override func handle(_ action: String, args: [String: Any]) throws -> [String: Any] {
         guard Self.actions.contains(action) else { throw LocalBuildError.message("不支持的本地操作。") }
         if action == "copyBuildFile" { throw LocalBuildError.message("文件复制需要异步消息通道。") }
+        if action == "refreshWorkspaceStatus" { throw LocalBuildError.message("状态刷新需要异步消息通道。") }
         if action == "state" { model.refresh(); return ["snapshot": snapshot()] }
         if action == "buildFiles" {
             let directory = try BuildDirectory.read(text(args, "projectPath"))
@@ -83,6 +114,14 @@ final class MacWebBridge: MacWebChannel {
             model.settings = LocalBuildSettings(projectPath: try text(settings, "projectPath"), libraryPath: try text(settings, "libraryPath"))
         }
         switch action {
+        case "useForShell":
+            let id = try identifier(args)
+            guard let useForShell, let record = model.records.first(where: { $0.id == id }) else {
+                throw LocalBuildError.message("请重新选择本地 JS 记录。")
+            }
+            let url = model.store.file(for: record)
+            guard FileManager.default.isReadableFile(atPath: url.path) else { throw LocalBuildError.message("归档 JS 已丢失。") }
+            useForShell(url)
         case "clearBuild":
             let path = try BuildDirectory.project(model.settings.projectPath).appendingPathComponent("build").path
             confirmingClear = true
@@ -92,6 +131,7 @@ final class MacWebBridge: MacWebChannel {
             model.clearBuild()
         case "saveSettings": return ["snapshot": snapshot(), "message": "路径已保存到本机"]
         case "chooseProject", "chooseLibrary": model.chooseDirectory(isProject: action == "chooseProject")
+        case "buildLatest": model.note = try text(args, "note"); model.startLatest()
         case "buildSave", "buildInstall": model.note = try text(args, "note"); model.start(installAfterBuild: action == "buildInstall")
         case "download":
             model.note = try text(args, "note"); model.downloadURLText = try text(args, "url", limit: 8000)
@@ -157,7 +197,9 @@ final class MacWebBridge: MacWebChannel {
         let selection = model.selectedID.flatMap { id in model.records.contains(where: { $0.id == id }) ? id : nil }
         let preferred: Any = selection != lastSelection ? selection?.uuidString.lowercased() as Any? ?? NSNull() : NSNull()
         lastSelection = selection
-        return ["settings": ["projectPath": model.settings.projectPath, "libraryPath": model.settings.libraryPath],
+        return ["workspaceActive": active, "canRefreshWorkspaceStatus": true, "canUseForShell": useForShell != nil, "installedVersion": model.installedVersion,
+                "installedHash": model.installedHash, "branchSummary": model.buildSource.summary, "localBuildHint": model.buildSource.hint, "adsPowerRunning": model.adsPowerRunning,
+                "canBuildLatest": true, "settings": ["projectPath": model.settings.projectPath, "libraryPath": model.settings.libraryPath],
                 "records": records, "backups": backups, "busy": busy, "stopping": model.isStopping || remoteBusy(),
                 "logs": model.logText, "operation": operation, "selectedId": preferred]
     }

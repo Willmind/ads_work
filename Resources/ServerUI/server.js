@@ -1,5 +1,5 @@
 import { connect, request, subscribe } from './bridge.js';
-import { entrance, installDisclosures, showToast, dismiss, refreshFeedback } from './motion.js';
+import { entrance, installDisclosures, toast, icon, renderStatus, renderLogContent, refreshFeedback, moveListFocus, animateMenuOpen, setupDialog } from './motion.js';
 const $ = selector => document.querySelector(selector);
 const keys = ['host', 'port', 'username', 'privateKeyPath', 'projectPath', 'firstMenuChoice', 'secondMenuChoice', 'branch'];
 const recentToggle = $('#toggleRecentBranches');
@@ -7,10 +7,9 @@ const recentMenu = $('#recentBranches');
 const recentOptions = $('#recentBranchOptions');
 let state;
 let initialized = false;
-let toastTimer;
 let branchRefreshDone;
-let dialogClosing = false;
-installDisclosures();
+const branchDialog = setupDialog($('#branchDialog'), $('#openBranches'), $('#branchSearch'));
+const setDisclosureOpen = installDisclosures();
 const connection = $('#connectionDisclosure');
 new MutationObserver(() => {
   const expanded = connection.dataset.expanded ?? String(connection.open);
@@ -26,13 +25,15 @@ function applyState(next, force = false) {
     const input = $(`#${key}`);
     if (!initialized || force || (document.activeElement !== input && input.value === previous?.[key])) input.value = next.settings[key];
   }
-  if (!initialized) $('#connectionDisclosure').open = next.connectionNeedsAttention;
-  else if (next.connectionNeedsAttention) $('#connectionDisclosure').open = true;
+  if (!initialized) setDisclosureOpen(connection, next.connectionNeedsAttention, false);
+  else if (next.connectionNeedsAttention) setDisclosureOpen(connection, true);
   initialized = true;
+  renderServerContext(next);
   $('#connectionSummary').textContent = next.connectionNeedsAttention ? '请完善连接配置' : '连接已配置，保存在本机';
   $('#branchListMessage').textContent = next.branchListMessage;
   const status = next.operation?.state;
-  $('#remoteStatus').textContent = next.busy ? '正在执行' : { success: '执行完成', failure: '操作失败', cancelled: '已停止' }[status] || '等待操作';
+  $('#remoteStatus').dataset.tone = next.busy ? 'checking' : status || (next.connectionNeedsAttention ? 'warning' : 'idle');
+  $('#remoteStatus').textContent = next.busy ? '正在执行' : { success: '执行完成', failure: '操作失败', cancelled: '已停止' }[status] || (next.connectionNeedsAttention ? '待配置' : '等待操作');
   for (const input of document.querySelectorAll('.remote-form input, #branch')) input.disabled = next.busy;
   for (const button of document.querySelectorAll('[data-action]')) {
     const action = button.dataset.action;
@@ -47,6 +48,33 @@ function applyState(next, force = false) {
   renderProgress(); renderBranches(); renderLog();
   document.documentElement.dataset.ready = 'true';
 }
+function renderServerContext(next) {
+  const supported = Array.isArray(next.deployments);
+  $('#serverContext').hidden = !supported;
+  if (!supported) return;
+  const current = next.revision;
+  $('#observedBranch').textContent = current?.branch || '等待读取';
+  $('#observedCommit').textContent = current ? current.commit + ' · ' + current.time : '—';
+  const target = $('#branch').value.trim();
+  const sameBranch = Boolean(current?.branch && current.branch !== 'HEAD' && current.branch === target);
+  const showChange = Boolean(current && target && !sameBranch);
+  const pullOnly = sameBranch && next.supportsCurrentPull === true;
+  $('#deploy').dataset.action = pullOnly ? 'pullCurrent' : 'deploy';
+  $('#deploy span').textContent = pullOnly ? '拉取当前分支' : '切换并拉取';
+  $('#branchChange').hidden = !showChange;
+  $('#branchChange').textContent = showChange ? current.branch + ' → ' + target : '';
+  $('#deployHistory').hidden = !next.deployments.length;
+  $('#deployList').replaceChildren(...next.deployments.map(item => {
+    const row = document.createElement('div');
+    row.className = 'revision-row';
+    for (const text of [item.branch, item.commit, item.time]) {
+      const value = document.createElement('span'); value.textContent = text; row.append(value);
+    }
+    return row;
+  }));
+}
+
+$('#branch').addEventListener('input', () => { if (state) renderServerContext(state); });
 function renderProgress() {
   const section = $('#progressSection');
   const wasHidden = section.hidden;
@@ -54,7 +82,7 @@ function renderProgress() {
   if (!state.operation) return;
   if (wasHidden) entrance(section);
   const operation = state.operation;
-  $('#operationCard').dataset.state = operation.state;
+  renderStatus($('#operationCard'), operation.state);
   $('#stage').textContent = operation.state === 'success' ? '完成' : operation.stage;
   $('#status').textContent = operation.message;
   $('#resultSummary').hidden = !operation.summary;
@@ -69,21 +97,34 @@ function renderProgress() {
 function renderLog() {
   const log = $('#log');
   const bottom = log.scrollHeight - log.scrollTop - log.clientHeight < 28;
-  const text = state.logs || '执行日志会显示在这里。';
-  if (text !== log.textContent) { log.textContent = text; if (bottom) log.scrollTop = log.scrollHeight; }
-  log.dataset.empty = String(!state.logs);
+  if (renderLogContent(log, state.logs) && bottom) log.scrollTop = log.scrollHeight;
 }
 function renderBranches() {
   const query = $('#branchSearch').value.toLowerCase().trim();
-  const branches = state.branches.filter(branch => branch.toLowerCase().includes(query)).sort((a, b) => Number(b.toLowerCase().startsWith(query)) - Number(a.toLowerCase().startsWith(query)) || a.localeCompare(b));
-  $('#branchCount').textContent = `${branches.length} / ${state.branches.length} 个分支`;
+  const recent = state.recentBranches ?? [];
+  const all = [...new Set([...recent, ...state.branches])];
+  const rank = name => {
+    const index = recent.indexOf(name);
+    return index === -1 ? recent.length : index;
+  };
+  const branches = all.filter(name => name.toLowerCase().includes(query)).sort((a, b) =>
+    Number(b.toLowerCase().startsWith(query)) - Number(a.toLowerCase().startsWith(query))
+    || rank(a) - rank(b) || a.localeCompare(b));
+  $('#branchCount').textContent = branches.length + ' / ' + all.length + ' 个分支';
   $('#branchStatus').textContent = state.busy ? state.operation?.message || '正在执行…' : branches.length > 200 ? '显示前 200 条，请输入关键词缩小范围' : '';
   const empty = $('#branchEmpty');
   empty.hidden = branches.length > 0 && !state.busy;
-  empty.textContent = state.busy ? '正在加载，请稍候…' : state.operation?.state === 'failure' ? state.operation.message : state.branches.length ? '没有匹配的分支，试试其他关键词。' : '暂无分支列表，请点击下方“加载分支”。';
+  const failed = state.operation?.state === 'failure' && !state.busy && !all.length;
+  const filtered = all.length > 0;
+  empty.dataset.tone = failed ? 'failure' : '';
+  empty.querySelector('use').setAttribute('href', 'icons.svg#' +
+    (state.busy ? 'loader-circle' : failed ? 'circle-x' : filtered ? 'search' : 'git-branch'));
+  empty.querySelector('strong').textContent = state.busy ? '正在加载，请稍候…' : failed ? '加载分支失败' : filtered ? '没有匹配的分支' : '暂无分支列表';
+  empty.querySelector('p').textContent = state.busy ? '' : failed ? state.operation.message : filtered ? '试试其他关键词。' : '请点击下方“加载分支”。';
   const results = $('#branchResults'); results.replaceChildren(); results.hidden = state.busy;
   for (const branch of branches.slice(0, 200)) {
     const option = branchOption(branch, state.settings.branch);
+    if (recent.includes(branch)) option.title = '最近使用';
     option.disabled = state.busy;
     results.append(option);
   }
@@ -94,9 +135,24 @@ function branchOption(branch, current) {
   option.className = 'branch-option';
   option.textContent = branch;
   option.setAttribute('aria-current', String(branch === current));
+  if (branch === current) option.append(icon('check'));
   option.addEventListener('click', () => { void action('selectBranch', { branch }); });
   return option;
 }
+function positionRecentBranches() {
+  if (recentMenu.hidden) return;
+  const anchor = $('.branch-field').getBoundingClientRect();
+  const height = document.documentElement.clientHeight;
+  if (anchor.bottom <= 0 || anchor.top >= height) { closeRecentBranches(); return; }
+  const below = height - anchor.bottom - 12;
+  const above = anchor.top - 12;
+  const upwards = below < Math.min(248, recentMenu.scrollHeight + 2) && above > below;
+  recentMenu.classList.toggle('above', upwards);
+  recentMenu.style.maxHeight = Math.min(248, Math.max(0, upwards ? above : below)) + 'px';
+  return upwards;
+}
+window.addEventListener('resize', positionRecentBranches);
+window.addEventListener('scroll', positionRecentBranches);
 function openRecentBranches() {
   if (recentToggle.disabled || !recentMenu.hidden) return;
   const branches = state.recentBranches ?? [];
@@ -105,6 +161,10 @@ function openRecentBranches() {
   $('#recentBranchEmpty').hidden = branches.length > 0;
   recentMenu.hidden = false;
   recentToggle.setAttribute('aria-expanded', 'true');
+  recentMenu.scrollTop = 0;
+  const above = positionRecentBranches();
+  if (recentMenu.hidden) return;
+  animateMenuOpen(recentMenu, above);
   recentOptions.firstElementChild?.focus({ preventScroll: true });
 }
 function closeRecentBranches(restoreFocus = false) {
@@ -113,36 +173,23 @@ function closeRecentBranches(restoreFocus = false) {
   recentToggle.setAttribute('aria-expanded', 'false');
   if (restoreFocus) recentToggle.focus({ preventScroll: true });
 }
-function toast(message) {
-  clearTimeout(toastTimer); $('#toast').textContent = message; showToast($('#toast'));
-  toastTimer = setTimeout(() => dismiss($('#toast')), 4500);
-}
 async function action(name, extra = {}) {
   if (state?.busy && !['cancel', 'copyLog'].includes(name)) return;
   try {
     const result = await request(name, { settings: settings(), ...extra });
     if (result.snapshot) applyState(result.snapshot, ['choosePrivateKey', 'selectBranch'].includes(name));
     if (result.message) toast(result.message);
-    if (name === 'selectBranch') closeBranches();
-  } catch (error) { toast(error.message); }
+    if (name === 'selectBranch') branchDialog.close();
+  } catch (error) { toast(error.message, 'failure'); }
 }
 function openBranches() {
   if (state?.localBusy) return;
-  const dialog = $('#branchDialog'); if (dialog.open) return;
   closeRecentBranches();
-  renderBranches(); dialog.showModal(); entrance(dialog); $('#branchSearch').focus();
-}
-function closeBranches() {
-  const dialog = $('#branchDialog');
-  if (!dialog.open || dialogClosing) return;
-  dialogClosing = true;
-  const finish = () => { dialog.close(); dialogClosing = false; $('#openBranches').focus(); };
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { finish(); return; }
-  const animation = dialog.animate([{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(5px)' }], { duration: 140, easing: 'ease-out' });
-  animation.onfinish = finish;
+  renderBranches();
+  branchDialog.open();
 }
 for (const button of document.querySelectorAll('[data-action]')) button.addEventListener('click', () => {
-  if (button.hasAttribute('data-refresh')) void refreshFeedback(button, async () => {
+  if (button.hasAttribute('data-refresh') || button.dataset.action === 'status') void refreshFeedback(button, async () => {
     await action(button.dataset.action);
     if (state.busy) await new Promise(resolve => { branchRefreshDone = resolve; });
   }, () => applyState(state));
@@ -163,7 +210,7 @@ recentToggle.addEventListener('keydown', event => {
 recentOptions.addEventListener('click', event => {
   if (event.target.closest('button')) closeRecentBranches(true);
 });
-recentOptions.addEventListener('keydown', moveBranchFocus);
+recentOptions.addEventListener('keydown', moveListFocus);
 $('.branch-field').addEventListener('keydown', event => {
   if (event.key !== 'Escape' || recentMenu.hidden) return;
   event.preventDefault();
@@ -175,29 +222,13 @@ for (const eventName of ['pointerdown', 'focusin']) {
   });
 }
 $('#openBranches').addEventListener('click', openBranches);
-$('#closeBranches').addEventListener('click', closeBranches);
-$('#branchDialog').addEventListener('cancel', event => { event.preventDefault(); closeBranches(); });
-$('#branchDialog').addEventListener('keydown', event => {
-  if (event.key === 'Escape') { event.preventDefault(); closeBranches(); }
-});
-$('#branchDialog').addEventListener('click', event => {
-  if (event.target !== $('#branchDialog')) return;
-  const rect = event.target.getBoundingClientRect();
-  if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) closeBranches();
-});
 $('#branchSearch').addEventListener('input', renderBranches);
 $('#branchSearch').addEventListener('keydown', event => {
-  if (!['Enter', 'ArrowDown'].includes(event.key) || state?.busy) return;
+  if (event.isComposing || !['Enter', 'ArrowDown'].includes(event.key) || state?.busy) return;
   event.preventDefault(); const first = $('#branchResults button');
   if (event.key === 'Enter') first?.click(); else first?.focus();
 });
-function moveBranchFocus(event) {
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-  event.preventDefault(); const buttons = [...event.currentTarget.children]; const index = buttons.indexOf(document.activeElement);
-  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length;
-  buttons[next]?.focus();
-}
-$('#branchResults').addEventListener('keydown', moveBranchFocus);
+$('#branchResults').addEventListener('keydown', moveListFocus);
 subscribe((event, snapshot) => { if (event === 'state') applyState(snapshot); });
 try { await connect(); const result = await request('state'); applyState(result.snapshot); }
-catch (error) { $('#progressSection').hidden = false; $('#operationCard').dataset.state = 'failure'; $('#stage').textContent = '无法连接应用'; $('#status').textContent = error.message; }
+catch (error) { $('#progressSection').hidden = false; renderStatus($('#operationCard'), 'failure'); $('#stage').textContent = '无法连接应用'; $('#status').textContent = error.message; }

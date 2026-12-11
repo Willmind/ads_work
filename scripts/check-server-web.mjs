@@ -93,7 +93,19 @@ try {
     check(await page.locator('#openBranches').evaluate(e => e === document.activeElement), `关闭恢复焦点 ${width}`);
     const recentToggle = page.locator('#toggleRecentBranches');
     const recentMenu = page.locator('#recentBranches');
-    await recentToggle.click();
+    await recentToggle.scrollIntoViewIfNeeded();
+    const midOpacity = await recentToggle.evaluate(trigger => {
+      trigger.click();
+      const menu = document.getElementById(trigger.getAttribute('aria-controls'));
+      const entering = menu.getAnimations()[0];
+      if (!entering) return -1;
+      entering.pause();
+      entering.currentTime = entering.effect.getComputedTiming().duration / 2;
+      const opacity = Number(getComputedStyle(menu).opacity);
+      entering.finish();
+      return opacity;
+    });
+    check(midOpacity > 0 && midOpacity < 1, `最近分支下拉淡入中间帧 ${width}`);
     check((await recentMenu.locator('button').allTextContents()).join(',') === 'feature/login,release/2.8', `最近选择排在下拉框首位 ${width}`);
     check(await recentMenu.evaluate(menu => {
       const bounds = menu.getBoundingClientRect();
@@ -126,8 +138,13 @@ try {
     await page.locator('[data-action=test]').click();
     await page.waitForFunction(() => document.querySelector('#operationCard').dataset.state === 'success');
     check((await page.locator('#log').textContent()).includes('模拟检查完成'), `日志回传 ${width}`);
+    await page.locator('#serverLogFold > summary').click();
     await page.locator('[data-action=clearLog]').click();
     check(await page.locator('#progressSection').isHidden(), `清空重置状态 ${width}`);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await recentToggle.click();
+    check(await recentMenu.evaluate(menu => !menu.hidden && !menu.getAnimations().length), `最近分支遵循减少动态效果 ${width}`);
+    await page.keyboard.press('Escape');
     check(errors.length === 0, `无脚本错误 ${width}: ${errors}`);
     check(requests.every(url => url.startsWith('http://adswork-server.test/')), `无外部资源请求 ${width}`);
     await page.close();

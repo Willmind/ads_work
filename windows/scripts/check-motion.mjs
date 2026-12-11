@@ -13,11 +13,62 @@ try {
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => {
     const listeners = [];
-    const snapshot = { settings: { projectPath: 'C:\\install\\mix_client', libraryPath: 'C:\\AdsPower\\lib' }, records: [{ id: '68cafddd-a92d-4306-a5eb-15b67c732dc3', version: 'v2.8.9.4', note: '动画验证', branch: 'test/motion', fileName: 'main.min.js', sourceLabel: '本地打包', createdAt: new Date().toISOString(), size: 42, md5: 'a'.repeat(32), sha256: 'a'.repeat(64) }], backups: [1, 2, 3].map(n => ({ id: `backup-${n}`, label: `测试备份 ${n}`, createdAt: new Date().toISOString() })), busy: false, logs: '动画检查日志', operation: null };
+    const snapshot = { canBuildLatest: true, settings: { projectPath: 'C:\\install\\mix_client', libraryPath: 'C:\\AdsPower\\lib' }, records: [{ id: '68cafddd-a92d-4306-a5eb-15b67c732dc3', version: 'v2.8.9.4', note: '动画验证', branch: 'test/motion', fileName: 'main.min.js', sourceLabel: '本地打包', createdAt: new Date().toISOString(), size: 42, md5: 'a'.repeat(32), sha256: 'a'.repeat(64) }], backups: [1, 2, 3].map(n => ({ id: `backup-${n}`, label: `测试备份 ${n}`, createdAt: new Date().toISOString() })), busy: false, logs: '动画检查日志', operation: null };
+    window.setFixtureBusy = busy => {
+      snapshot.busy = busy;
+      for (const notify of listeners) notify({ data: { type: 'event', event: 'state', data: structuredClone(snapshot) } });
+    };
     window.chrome.webview = { addEventListener: (_, fn) => listeners.push(fn), postMessage: request => queueMicrotask(() => listeners.forEach(fn => fn({ data: { id: request.id, ok: true, data: { snapshot } } }))) };
   });
   await page.goto(`${process.env.UI_PREVIEW_URL || 'http://127.0.0.1:18450'}/index.html`);
   await page.waitForSelector('html[data-ready=true]');
+  // Sample halfway through the real transition: an instant jump also reaches the correct final state.
+  async function sampleProjectFold() {
+    return page.locator('#projectFold').evaluate(async fold => {
+      const summary = fold.querySelector('summary');
+      const arrow = summary.querySelector('.chevron use');
+      const angle = () => {
+        if (!arrow) return NaN;
+        const matrix = new DOMMatrix(getComputedStyle(arrow).transform);
+        return Math.atan2(matrix.b, matrix.a) * 180 / Math.PI;
+      };
+      const read = () => ({ height: fold.getBoundingClientRect().height, x: summary.getBoundingClientRect().x, angle: angle() });
+      const start = read();
+      summary.click();
+      angle();
+      const transitions = fold.getAnimations({ subtree: true });
+      for (const transition of transitions) {
+        transition.pause();
+        transition.currentTime = transition.effect.getComputedTiming().duration / 2;
+      }
+      const mid = read();
+      for (const transition of transitions) transition.finish();
+      await Promise.all(transitions.map(transition => transition.finished));
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return { start, mid, end: read() };
+    });
+  }
+  for (const verb of ['展开', '收起']) {
+    const { start, mid, end } = await sampleProjectFold();
+    for (const field of ['angle', 'height']) {
+      check(mid[field] > Math.min(start[field], end[field]) + 0.1 && mid[field] < Math.max(start[field], end[field]) - 0.1,
+        `本地项目目录${verb}中间帧的${field}介于起止状态之间`);
+    }
+    check(start.x === mid.x && mid.x === end.x, `本地项目目录${verb}期间标题水平位置稳定`);
+  }
+  const sources = page.locator('#buildSourcePicker');
+  const current = page.locator('#buildCurrent'), latest = page.locator('#buildLatest');
+  check(await sources.getByRole('radio').count() === 2 && await current.isChecked(), '代码来源平铺两种方式并选中当前工作区');
+  await current.press('End');
+  check(await latest.isChecked() && await page.locator('#addPrimary').getAttribute('data-action') === 'buildLatest', '键盘选择最新分支更新实际打包方式');
+  await latest.press('ArrowLeft');
+  check(await current.isChecked() && await current.evaluate(el => el === document.activeElement), '方向键同时切换焦点和来源');
+  await current.press('ArrowRight');
+  await page.evaluate(() => window.setFixtureBusy(true));
+  check(await current.isDisabled() && await latest.isDisabled(), '任务开始时锁定两种来源');
+  await page.evaluate(() => window.setFixtureBusy(false));
+  await current.click();
+  check(await page.locator('#addPrimary').getAttribute('data-action') === 'buildSave', '鼠标选择当前工作区恢复打包保存');
   check(await page.evaluate(() => { document.querySelector('#tab-download').click(); return document.querySelector('.add-card').getAnimations().some(a => a.playState === 'running'); }), '来源切换平滑调整高度');
   check(await page.evaluate(() => document.querySelector('#panel-download').getAnimations().some(a => a.playState === 'running')), '来源内容淡入');
   for (const selector of ['.file-details', '#backupDisclosure', '#logDisclosure']) {
@@ -52,6 +103,17 @@ try {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.waitForTimeout(200);
   check(await page.evaluate(() => { const d = document.querySelector('.file-details'); d.querySelector('summary').click(); return !d.open && !d.getAnimations().some(a => a.playState === 'running'); }), '遵循系统减少动态效果设置');
+  await page.locator('#tab-build').click();
+  const reduced = await page.locator('#projectFold').evaluate(fold => {
+    fold.querySelector('summary').click();
+    const arrow = fold.querySelector('.chevron use');
+    return fold.open && !fold.getAnimations({ subtree:true }).length && !!arrow && Math.abs(new DOMMatrix(getComputedStyle(arrow).transform).b - 1) < .01;
+  });
+  check(reduced, '减少动态效果下项目目录直接展开且箭头已转向');
+  await latest.click();
+  check(await latest.isChecked() && await sources.evaluate(el => !el.getAnimations({ subtree: true }).length), '减少动态效果下立即切换代码来源');
+  await latest.press('Home');
+  check(await current.isChecked() && await current.evaluate(el => el.tabIndex === 0), 'Home 恢复当前工作区');
   check(errors.length === 0, `无脚本错误 ${errors}`);
   await mkdir(output, { recursive: true });
   await writeFile(path.join(output, 'motion-report.json'), JSON.stringify({ checks, failures, scope: '真实浏览器动画、快速切换、键盘下拉、窄窗口与减少动态效果；本地通道使用模拟数据' }, null, 2));

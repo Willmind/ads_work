@@ -33,6 +33,8 @@ try {
     window.emitCopyState = emit;
   });
   await page.goto(`${process.env.UI_PREVIEW_URL || 'http://127.0.0.1:18450'}/index.html`);
+  await page.waitForSelector('html[data-ready=true]');
+  await page.locator('#buildFold > summary').click();
   await page.waitForSelector('#buildFiles tr');
   check(await page.locator('[data-copy-file]').count() === 1, '每条 JS 有复制文件按钮');
   check(await page.locator('[data-copy-file] use').evaluate(use => use.getBBox().width > 0), 'Lucide 复制图标实际绘制');

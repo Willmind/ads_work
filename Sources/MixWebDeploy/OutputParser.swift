@@ -5,6 +5,7 @@ enum RemoteEvent: Equatable {
     case message(String)
     case branches([String])
     case failure(String)
+    case ref(String, String)
     case commit(String)
     case done
 }
@@ -49,6 +50,12 @@ struct OutputParser {
         } else if line.hasPrefix("__MWD_STAGE__:"),
                   let stage = RunStage(rawValue: String(line.dropFirst("__MWD_STAGE__:".count))) {
             return .stage(stage)
+        } else if line.hasPrefix("__MWD_REF__:") {
+            let fields = line.split(separator: ":")
+            if fields.count == 3, ConfigValidator.isValidBranch(String(fields[1])),
+               fields[2].range(of: #"^[0-9a-f]{7,40}$"#, options: .regularExpression) != nil {
+                return .ref(String(fields[1]), String(fields[2]))
+            }
         } else if line.hasPrefix("__MWD_COMMIT__:") {
             let sha = String(line.dropFirst("__MWD_COMMIT__:".count))
             if sha.range(of: #"^[0-9a-f]{7,40}$"#, options: .regularExpression) != nil {

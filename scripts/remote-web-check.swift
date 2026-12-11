@@ -31,8 +31,8 @@ struct RemoteWebCheck {
         guard ExpectProgram.source.contains(needle) else { throw LocalBuildError.message("无法替换测试传输，停止检查") }
         let source = ExpectProgram.source.replacingOccurrences(of: needle, with: "after 700\nspawn -noecho /usr/bin/expect {\(mock.path)} normal")
         let model = AppModel(defaults: defaults, expectSource: source)
-        var confirmations = 0; var localBusy = false
-        let bridge = RemoteWebBridge(model: model, localBusy: { localBusy }, requestDeploy: { confirmations += 1 })
+        var confirmations: [RemoteAction] = []; var localBusy = false
+        let bridge = RemoteWebBridge(model: model, localBusy: { localBusy }, requestDeploy: { confirmations.append($0) })
         let view = bridge.makeWebView(assets: URL(fileURLWithPath: CommandLine.arguments[1]))
         let debug = RemoteDebugMessages(); view.configuration.userContentController.add(debug, name: "testDebug")
         view.configuration.userContentController.addUserScript(WKUserScript(source: "window.addEventListener('error',e=>window.webkit.messageHandlers.testDebug.postMessage(e.message||e.target.src),true);window.addEventListener('unhandledrejection',e=>window.webkit.messageHandlers.testDebug.postMessage(String(e.reason)))", injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -50,6 +50,60 @@ struct RemoteWebCheck {
                 for _ in 0..<200 { if try await condition() { return }; try await Task.sleep(nanoseconds: 75_000_000) }
                 throw LocalBuildError.message("等待超时，脚本错误：\(debug.errors)")
             }
+            @MainActor func checkAlignment(width: Int) async throws {
+                window.setContentSize(NSSize(width: width, height: 980))
+                try await wait { (try await js("innerWidth")) as? Int == width }
+                let folds = "[...document.querySelectorAll('#connectionDisclosure, #deployHistory, #serverLogFold')]"
+                @MainActor func fold(_ open: Bool) async throws {
+                    _ = try await js("\(folds).forEach(d => { if (d.open !== \(open)) d.querySelector('summary').click() })")
+                    try await wait {
+                        (try await js("\(folds).every(d => d.open === \(open) && !d.getAnimations({subtree:true}).some(a => a.playState === 'running'))")) as? Bool == true
+                    }
+                }
+                try await fold(false)
+                let cards = "[...document.querySelectorAll('#serverContext, #connectionDisclosure, .deploy-card, #progressSection, #deployHistory, #serverLogFold')]"
+                let bounds = "\(cards).flatMap(e => { const r = e.getBoundingClientRect(); return [r.left, r.right] })"
+                let collapsed = try await js(bounds) as? [Double] ?? []
+                try await fold(true)
+                let groups = try await js("""
+                    (() => {
+                        const rect = el => el.getBoundingClientRect();
+                        const text = el => {
+                            const range = document.createRange();
+                            range.selectNodeContents(el);
+                            return range.getClientRects()[0];
+                        };
+                        const edge = (selectors, side, measure = rect) =>
+                            selectors.map(s => { const el = document.querySelector(s); return el ? measure(el)?.[side] ?? -1 : -1; });
+                        const folds = \(folds), cards = \(cards);
+                        return {
+                            '卡片左边': cards.map(e => rect(e).left),
+                            '卡片右边': cards.map(e => rect(e).right),
+                            '同级折叠标题高度': folds.map(e => rect(e.querySelector('summary')).height),
+                            '折叠箭头右边': folds.map(e => e.querySelector('summary .chevron')?.getBoundingClientRect().right ?? -1),
+                            '标签与内容起点': edge(["label[for=host]", "label[for=username]", "label[for=branch]", "#observedBranch", "#deployList .revision-row span:first-child", "#log"], "left", text),
+                            '表单输入起点': edge(["#host", "#username", "#privateKeyPath", "#projectPath", "#firstMenuChoice", "#branch", ".remote-actions"], "left"),
+                            '输入与说明起点': [rect(document.querySelector("#branch")).left, ...edge([".form-footer", "#branchChange", "#branchListMessage"], "left", text)],
+                            '操作右边': edge(["#port", "[data-action=choosePrivateKey]", "#projectPath", "#openBranches", "#deploy", "[data-action=status]", "[data-action=clearLog]"], "right")
+                        };
+                    })()
+                    """) as? [String: [Double]] ?? [:]
+                try check(groups.count == 8, "服务器布局测量完整（\(width)px）")
+                for name in groups.keys.sorted() {
+                    let values = groups[name] ?? []
+                    try check(values.allSatisfy { $0 >= 0 } && (values.max() ?? 0) - (values.min() ?? 0) <= 1,
+                              "\(name)未对齐（\(width)px）：\(values)")
+                }
+                try check(try await js(bounds) as? [Double] == collapsed, "展开后卡片左右边线保持原位（\(width)px）")
+                for selector in ["#host", "#deploy", "[data-action=copyLog]"] {
+                    let control = "document.querySelector('\(selector)')"
+                    _ = try await js("\(control).scrollIntoView({block:'center'})")
+                    let hit = try await js("(() => { const e = \(control), r = e.getBoundingClientRect(); return !e.disabled && e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) })()")
+                    try check(hit as? Bool == true, "展开后可以点击 \(selector)（\(width)px）")
+                }
+                try await fold(false)
+                try check(try await js(bounds) as? [Double] == collapsed, "收起后卡片回到初始边线（\(width)px）")
+            }
             do {
                 try await wait { (try? await js("document.documentElement.dataset.ready==='true'")) as? Bool == true }
                 try check(view.url == MacWebAssets.serverPage, "真实 Mac 服务器页面来源")
@@ -66,7 +120,7 @@ struct RemoteWebCheck {
                 try await wait { model.settings.port == "2222" }
                 try check(AppModel(defaults: defaults).settings.port == "2222", "网页输入即时沿用原偏好键持久化")
                 _ = try await js("document.querySelector('#deploy').click()")
-                try await wait { confirmations == 1 }
+                try await wait { confirmations == [.deploy] }
                 try check(!model.isRunning, "网页部署请求先交给原生确认，不直接执行")
                 try await wait { (try await js("!document.querySelector('[data-action=test]').disabled")) as? Bool == true }
                 _ = try await js("document.querySelector('[data-action=test]').click()")
@@ -100,6 +154,18 @@ struct RemoteWebCheck {
                 model.run(.deploy)
                 try await wait { !model.isRunning }
                 try check(model.state == .success("分支切换和拉取完成"), "手动输入分支可通过离线模拟部署")
+                try check(model.recentDeployments.first?.branch == "release/manual" && model.recentDeployments.first?.commit == "a1b2c3d", "部署结果按项目保存")
+                try await wait { (try await js("!document.querySelector('[data-action=status]').disabled")) as? Bool == true }
+                try await wait { (try await js("document.querySelector('#deploy span').textContent === '拉取当前分支' && document.querySelector('#branchChange').hidden")) as? Bool == true }
+                _ = try await js("document.querySelector('#deploy').click()")
+                try await wait { confirmations == [.deploy, .pullCurrent] }
+                try check(!model.isRunning, "同一分支的确认仅授权拉取")
+                _ = try await js("document.querySelector('[data-action=status]').click()")
+                try await wait { model.revision?.branch == "release/mock" && !model.isRunning }
+                try await wait { (try await js("document.querySelector('#deploy span').textContent === '切换并拉取' && document.querySelector('#branchChange').textContent === 'release/mock → release/manual' && !document.querySelector('#branchChange').hidden")) as? Bool == true }
+                try check(AppModel(defaults: defaults).revision?.commit == "b7b8c9d" && model.recentDeployments.count == 1, "实际读取状态独立于上次部署记录")
+                for width in [1100, 680] { try await checkAlignment(width: width) }
+
                 try check(AppModel(defaults: defaults).recentBranches == ["release/manual", "feature/login"], "成功部署的分支保存到历史首位")
                 model.settings.projectPath = "/path/to/another-project"
                 try check(model.recentBranches.isEmpty, "不同项目各自使用分支历史")
@@ -113,7 +179,7 @@ struct RemoteWebCheck {
                 _ = try await js("document.querySelector('#recentBranchOptions button:last-child').click()")
                 try await wait { (try await js("document.querySelector('#branch').value")) as? String == "feature/login" }
                 try check(model.recentBranches == ["feature/login", "release/manual"], "未加载远程分支时也可回填历史并更新顺序")
-                try check(confirmations == 1 && !model.isRunning, "点历史项不会发起部署或弹出确认")
+                try check(confirmations == [.deploy, .pullCurrent] && !model.isRunning, "点历史项不会发起部署或弹出确认")
                 _ = try await js("document.querySelector('[data-action=syncBranches]').click()")
                 try await wait { model.isRunning }
                 try await wait { !model.isRunning }

@@ -187,6 +187,9 @@ enum SelfCheck {
             (.branches, "permission-fail", false),
             (.branches, "unknown-fail", false),
             (.syncBranches, "fetch-fail", false),
+            (.pullCurrent, "pull-current", true),
+            (.pullCurrent, "stale-branch", false),
+            (.pullCurrent, "changed-before-pull", false),
             (.deploy, "normal", true),
             (.deploy, "dirty", false),
             (.deploy, "pull-fail", false)
@@ -199,12 +202,21 @@ enum SelfCheck {
                     failures.append("模拟 \(action.rawValue)/\(scenario) 应成功：\(model.state.message)")
                 }
                 check(model.currentStage == .complete, "成功后进度完整：\(scenario)", failures: &failures)
-                if action == .deploy {
+                if action == .pullCurrent {
+                    check(!model.logText.contains("切换分支…") && !model.logText.contains("同步远程…"), "仅拉取不切换分支，只向目标远端拉取一次", failures: &failures)
+                }
+                if action.updatesBranch {
                     check(model.resultSummary?.contains("a1b2c3d") == true, "部署结果显示真实解析的提交号", failures: &failures)
                 }
                 if scenario == "empty" { check(model.branches.isEmpty, "正确处理空分支列表", failures: &failures) }
             } else {
                 if case .failure = model.state {} else { failures.append("模拟 \(scenario) 应失败") }
+                if scenario == "stale-branch" || scenario == "changed-before-pull" {
+                    check(model.state.message.contains("重新读取服务器状态") && !model.logText.contains("切换分支…"), "分支变化不得切换或报告成功", failures: &failures)
+                    if scenario == "stale-branch" {
+                        check(model.currentStage == .verifyBranch && !model.logText.contains("拉取代码…"), "确认仅拉取后先比对实际分支", failures: &failures)
+                    }
+                }
                 if scenario == "dirty" {
                     check(model.currentStage == .check && !model.logText.contains("切换分支…"), "脏工作区停止后不得执行切换", failures: &failures)
                 }

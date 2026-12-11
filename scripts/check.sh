@@ -24,6 +24,7 @@ xcrun swiftc -parse-as-library \
     "$PROJECT_DIR/Sources/MixWebDeploy/LocalBuildProcess.swift" \
     "$PROJECT_DIR/Sources/MixWebDeploy/BuildDirectory.swift" \
     "$PROJECT_DIR/Sources/MixWebDeploy/BuildFileCopies.swift" \
+    "$PROJECT_DIR/Sources/MixWebDeploy/MainBranchBuild.swift" \
     "$PROJECT_DIR/Sources/MixWebDeploy/LocalBuildService.swift" \
     "$PROJECT_DIR/Sources/MixWebDeploy/LocalBuildModel.swift" \
     "$PROJECT_DIR/scripts/build-directory-check.swift" \

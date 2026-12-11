@@ -10,11 +10,51 @@ private enum JSWorkbenchEvent {
     case failed(Error)
 }
 
+struct LocalBuildSource {
+    let summary: String
+    let hint: String
+    var issue: String? = nil
+
+    static let reading = Self(summary: "读取中", hint: "正在读取当前项目的分支和提交…")
+
+    static func read(projectPath: String) -> Self {
+        let project = URL(fileURLWithPath: projectPath)
+        let git = LocalBuildProcess(cancellation: LocalBuildCancellation())
+        func readGit(_ args: [String]) -> String? {
+            try? git.run("/usr/bin/git", ["--no-optional-locks"] + args, in: project, timeout: 5)
+        }
+        guard !projectPath.isEmpty, readGit(["rev-parse", "--show-prefix"]) == "",
+              let commit = readGit(["rev-parse", "--short=8", "HEAD"]) else {
+            return Self(summary: "未读到仓库提交", hint: "请检查本地项目目录，选择已有提交的 Git 仓库根目录。",
+                        issue: "未读到 Git 提交，请检查本地项目目录。")
+        }
+        guard let name = readGit(["branch", "--show-current"]) else {
+            return Self(summary: "分支读取失败", hint: "请刷新状态，重新读取当前分支。", issue: "未能读取当前 Git 分支。")
+        }
+        guard !name.isEmpty else {
+            return Self(summary: "独立提交 · " + commit, hint: "当前处于独立提交 " + commit + "，请先切换到本地分支。")
+        }
+        let revision = name + " · " + commit
+        let changes = readGit(["status", "--porcelain"])
+        let status = changes.map { $0.isEmpty ? "工作区干净" : "有未提交修改" } ?? "修改状态未知"
+        let hint = "将从 " + revision + " 打包"
+        return Self(summary: revision + " · " + status,
+                    hint: changes?.isEmpty == false ? hint + "，包含本地未提交修改。" : hint + "。",
+                    issue: changes == nil ? "未能读取工作区修改状态。" : nil)
+    }
+}
+
 @MainActor
 final class LocalBuildModel: ObservableObject {
     @Published var settings: LocalBuildSettings {
         didSet {
             if let data = try? JSONEncoder().encode(settings) { defaults.set(data, forKey: defaultsKey) }
+            if settings.projectPath != oldValue.projectPath { buildSource = .reading }
+            if settings.libraryPath != oldValue.libraryPath {
+                installedVersion = "读取中"
+                installedHash = ""
+            }
+            if settings != oldValue { inspectWorkspace(restart: true) }
             if !isRunning, settings != oldValue {
                 state = .idle
                 currentStage = nil
@@ -87,21 +127,30 @@ final class LocalBuildModel: ObservableObject {
         if isProject { settings.projectPath = url.path } else { settings.libraryPath = url.path }
     }
 
-    func start(installAfterBuild: Bool = true) {
+    func startLatest() { start(installAfterBuild: false, latest: true) }
+
+    func start(installAfterBuild: Bool = true) { start(installAfterBuild: installAfterBuild, latest: false) }
+
+    private func start(installAfterBuild: Bool, latest: Bool) {
         let settings = settings
         let store = store
         let note = note
-        let stages: [RunStage] = [.localCheck, .build, .artifact, .archive]
+        let buildStages: [RunStage] = latest ? [.localCheck, .fetch, .mainDependencies, .mainBuild] : [.localCheck, .build]
+        let stages = buildStages + [.artifact, .archive]
             + (installAfterBuild ? [.backup, .replace] : []) + [.complete]
         perform(stages: stages) { token, emit in
             if installAfterBuild { _ = try JSFile.destination(in: settings.libraryPath) }
-            let built = try LocalBuildService(cancellation: token).run(settings: settings, installAfterBuild: false) {
+            let service = LocalBuildService(cancellation: token)
+            let forward: (LocalBuildEvent) -> Void = {
                 switch $0 {
                 case let .stage(stage): emit(.stage(stage))
                 case let .message(message): emit(.log(message))
                 default: break
                 }
             }
+            let built = try latest
+                ? service.buildLatest(settings: settings, onEvent: forward)
+                : service.run(settings: settings, installAfterBuild: false, onEvent: forward)
             try token.check()
             emit(.stage(.archive))
             let record = try store.archive(built.artifact, sourceKind: .build, note: note, branch: built.branch)
@@ -112,6 +161,7 @@ final class LocalBuildModel: ObservableObject {
             }
             let result = LocalBuildResult(branch: built.branch, artifact: store.file(for: record), destination: built.destination,
                                           backup: installation?.backup, checksum: record.sha256, didInstall: installAfterBuild)
+            if latest { return ("已从 \(built.branch) 打包 \(record.version)，已保存到 build 和 JS 历史，未安装。", result, nil) }
             return (installAfterBuild ? "打包完成，已保存并安装 \(record.version)" : "打包完成，已保存 \(record.version)，未替换目标",
                     result, installation)
         }
@@ -208,8 +258,61 @@ final class LocalBuildModel: ObservableObject {
         }
     }
 
+    @Published private(set) var installedVersion = "读取中"
+    @Published private(set) var installedHash = ""
+    @Published private(set) var buildSource = LocalBuildSource.reading
+    private var inspection: Task<String?, Error>?
+
+    @discardableResult
+    func inspectWorkspace(restart: Bool = false) -> Task<String?, Error> {
+        if let inspection {
+            if !restart { return inspection }
+            inspection.cancel()
+        }
+        let configuration = settings
+        let task = Task { () throws -> String? in
+            let (source, installed) = await Task.detached(priority: .utility) {
+                let source = LocalBuildSource.read(projectPath: configuration.projectPath)
+                let installed = Self.inspectInstalledJS(libraryPath: configuration.libraryPath)
+                return (source, installed)
+            }.value
+            guard !Task.isCancelled, configuration == settings else {
+                throw LocalBuildError.message("工作区已变化，请重新刷新状态。")
+            }
+            inspection = nil
+            buildSource = source
+            installedVersion = installed.version
+            installedHash = installed.hash
+            let issues = [source.issue, installed.issue].compactMap { $0 }
+            return issues.isEmpty ? nil : issues.joined(separator: " ")
+        }
+        inspection = task
+        return task
+    }
+
+    private nonisolated static func inspectInstalledJS(libraryPath: String) -> (version: String, hash: String, issue: String?) {
+        guard libraryPath.hasPrefix("/") else {
+            return ("安装目录未设置", "", "请选择 JS 安装目录。")
+        }
+        let file = URL(fileURLWithPath: libraryPath).appendingPathComponent("main.min.js")
+        do {
+            let metadata = try JSFile.inspect(file, checkSyntax: false)
+            return (metadata.headerVersion ?? "版本未标记", metadata.sha256,
+                    metadata.headerVersion == nil ? "已读取 main.min.js，文件头未标记版本。" : nil)
+        } catch let error as CocoaError where [.fileReadNoSuchFile, .fileNoSuchFile].contains(error.code) {
+            return ("未找到 main.min.js", "", "安装目录中未找到 main.min.js。")
+        } catch {
+            return ("读取失败", "", "未能读取已安装的 main.min.js。")
+        }
+    }
+
+    var adsPowerRunning: Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: "com.adspower.global").isEmpty
+    }
+
     func refresh() {
         guard !isRunning else { return }
+        inspectWorkspace()
         do { accept(try store.load()) } catch { state = .failure("读取 JS 库失败：\(error.localizedDescription)") }
     }
 
@@ -278,6 +381,7 @@ final class LocalBuildModel: ObservableObject {
                 case let .finished(message, result, installation):
                     self.result = result
                     self.installation = installation
+                    if result != nil || installation != nil { self.inspectWorkspace(restart: true) }
                     self.currentStage = .complete
                     self.resultSummary = "耗时 \(Int(Date().timeIntervalSince(started))) 秒"
                     self.state = .success(message)

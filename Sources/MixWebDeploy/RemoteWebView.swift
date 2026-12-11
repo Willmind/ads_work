@@ -5,13 +5,15 @@ import WebKit
 struct RemoteWebView: NSViewRepresentable {
     @ObservedObject var model: AppModel
     @ObservedObject var local: LocalBuildModel
-    let requestDeploy: () -> Void
+    @ObservedObject var shell: ShellPackModel
+    let requestDeploy: (RemoteAction) -> Void
 
     func makeCoordinator() -> RemoteWebBridge {
-        RemoteWebBridge(model: model, localBusy: { local.isRunning }, requestDeploy: requestDeploy)
+        RemoteWebBridge(model: model, localBusy: { local.isRunning || shell.locked || shell.showConfirmation }, requestDeploy: requestDeploy)
     }
     func makeNSView(context: Context) -> WKWebView {
         context.coordinator.observe(local)
+        context.coordinator.observe(shell)
         return context.coordinator.makeWebView(assets: Bundle.main.resourceURL!.appendingPathComponent("WebUI"))
     }
     func updateNSView(_ nsView: WKWebView, context: Context) { }
@@ -22,10 +24,10 @@ struct RemoteWebView: NSViewRepresentable {
 final class RemoteWebBridge: MacWebChannel {
     let model: AppModel
     private let localBusy: () -> Bool
-    private let requestDeploy: () -> Void
-    private static let actions: Set<String> = ["state", "saveSettings", "choosePrivateKey", "test", "branches", "syncBranches", "selectBranch", "deploy", "cancel", "copyLog", "clearLog"]
+    private let requestDeploy: (RemoteAction) -> Void
+    private static let actions: Set<String> = ["state", "saveSettings", "choosePrivateKey", "test", "status", "branches", "syncBranches", "selectBranch", "deploy", "pullCurrent", "cancel", "copyLog", "clearLog"]
 
-    init(model: AppModel, localBusy: @escaping () -> Bool = { false }, requestDeploy: @escaping () -> Void) {
+    init(model: AppModel, localBusy: @escaping () -> Bool = { false }, requestDeploy: @escaping (RemoteAction) -> Void) {
         self.model = model; self.localBusy = localBusy; self.requestDeploy = requestDeploy
         super.init(page: MacWebAssets.serverPage, allowed: Self.actions)
         observe(model)
@@ -47,14 +49,15 @@ final class RemoteWebBridge: MacWebChannel {
         }
         switch action {
         case "choosePrivateKey": model.choosePrivateKey()
-        case "test", "branches", "syncBranches":
+        case "test", "status", "branches", "syncBranches":
             guard let operation = RemoteAction(rawValue: action) else { break }
             model.run(operation)
         case "selectBranch":
             try model.selectBranch(text(args, "branch"))
-        case "deploy":
-            guard let error = ConfigValidator.validate(settings: model.settings, action: .deploy) else {
-                requestDeploy()
+        case "deploy", "pullCurrent":
+            let intent: RemoteAction = action == "pullCurrent" ? .pullCurrent : .deploy
+            guard let error = ConfigValidator.validate(settings: model.settings, action: intent) else {
+                requestDeploy(intent)
                 return ["snapshot": snapshot()]
             }
             throw LocalBuildError.message(error)
@@ -82,7 +85,11 @@ final class RemoteWebBridge: MacWebChannel {
         }
         let operation: Any = status == "idle" ? NSNull() : ["state": status, "stage": model.currentStage?.title ?? "连接检查",
             "message": model.state.message, "summary": model.resultSummary ?? "", "stages": stages] as [String: Any]
-        return ["settings": ["host": settings.host, "port": settings.port, "username": settings.username,
+        func label(_ r: ServerRevision) -> [String: String] {
+            ["branch": r.branch, "commit": r.commit, "time": r.date.formatted(date: .abbreviated, time: .shortened)]
+        }
+        return ["supportsCurrentPull": true, "revision": model.revision.map(label) as Any? ?? NSNull(), "deployments": model.recentDeployments.map(label),
+                "settings": ["host": settings.host, "port": settings.port, "username": settings.username,
                 "privateKeyPath": settings.privateKeyPath, "projectPath": settings.projectPath,
                 "firstMenuChoice": settings.firstMenuChoice, "secondMenuChoice": settings.secondMenuChoice, "branch": settings.branch],
                 "branches": model.branches, "recentBranches": model.recentBranches, "branchListMessage": model.branchListMessage,

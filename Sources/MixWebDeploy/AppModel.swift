@@ -1,6 +1,11 @@
 import AppKit
 import Foundation
 
+struct ServerRevision: Codable {
+    let branch, commit: String
+    let date: Date
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published var settings: AppSettings {
@@ -45,12 +50,19 @@ final class AppModel: ObservableObject {
     private var receivedDone = false
     private var receivedBranches: [String]?
     private var protocolError: String?
+    private var readBranch: String?
+    @Published private var revisions: [String: ServerRevision]
+    @Published private var deployments: [String: [ServerRevision]]
+    var revision: ServerRevision? { revisions[historyScope(for: settings)] }
+    var recentDeployments: [ServerRevision] { deployments[historyScope(for: settings)] ?? [] }
     private var commitSHA: String?
     private var startedAt: Date?
 
     init(defaults: UserDefaults = .standard, expectSource: String = ExpectProgram.source) {
         self.defaults = defaults
         self.expectSource = expectSource
+        revisions = defaults.data(forKey: "server.revisions").flatMap { try? JSONDecoder().decode([String: ServerRevision].self, from: $0) } ?? [:]
+        deployments = defaults.data(forKey: "server.deployments").flatMap { try? JSONDecoder().decode([String: [ServerRevision]].self, from: $0) } ?? [:]
         branchHistory = defaults.data(forKey: branchHistoryKey).flatMap {
             try? JSONDecoder().decode([String: [String]].self, from: $0)
         } ?? [:]
@@ -119,6 +131,7 @@ final class AppModel: ObservableObject {
         receivedDone = false
         receivedBranches = nil
         protocolError = nil
+        readBranch = nil
         commitSHA = nil
         isStopping = false
         startedAt = Date()
@@ -257,6 +270,7 @@ final class AppModel: ObservableObject {
             case let .message(message): appendLocalLog(message)
             case let .branches(values): receivedBranches = values
             case let .failure(message): protocolError = message
+            case let .ref(branch, sha): readBranch = branch; commitSHA = sha
             case let .commit(sha): commitSHA = sha
             case .done: receivedDone = true
             }
@@ -294,7 +308,17 @@ final class AppModel: ObservableObject {
         }
 
         let needsBranches = action == .branches || action == .syncBranches
-        if exitStatus == 0 && receivedDone && protocolError == nil && (!needsBranches || receivedBranches != nil) {
+        if exitStatus == 0 && receivedDone && protocolError == nil && (!needsBranches || receivedBranches != nil) && (action != .status || readBranch != nil) {
+            if let snapshot = runSettings, let sha = commitSHA, action.updatesBranch || action == .status {
+                let key = historyScope(for: snapshot)
+                let revision = ServerRevision(branch: readBranch ?? snapshot.branch, commit: sha, date: Date())
+                revisions[key] = revision
+                defaults.set(try? JSONEncoder().encode(revisions), forKey: "server.revisions")
+                if action.updatesBranch {
+                    deployments[key] = [revision] + (deployments[key] ?? []).prefix(19)
+                    defaults.set(try? JSONEncoder().encode(deployments), forKey: "server.deployments")
+                }
+            }
             if needsBranches, let values = receivedBranches {
                 branches = values
                 if settings.branch.isEmpty, let first = values.first {
@@ -307,9 +331,9 @@ final class AppModel: ObservableObject {
             let message = action == .deploy ? "分支切换和拉取完成" : "\(action.displayName)完成"
             currentStage = .complete
             let elapsed = Int(Date().timeIntervalSince(startedAt ?? Date()))
-            let detail = action == .deploy ? "\(runSettings?.branch ?? "") · \(commitSHA ?? "提交号未返回") · " : ""
+            let detail = action.updatesBranch ? "\(runSettings?.branch ?? "") · \(commitSHA ?? "提交号未返回") · " : ""
             resultSummary = LogRedactor(settings: runSettings ?? settings).redact("\(detail)\(Date().formatted(date: .omitted, time: .shortened)) · 耗时 \(elapsed) 秒")
-            if action == .deploy, let runSettings { rememberBranch(runSettings) }
+            if action.updatesBranch, let runSettings { rememberBranch(runSettings) }
             state = .success(message)
             appendLocalLog(message)
             if let resultSummary { appendLocalLog(resultSummary) }
