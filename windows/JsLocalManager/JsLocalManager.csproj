@@ -16,14 +16,16 @@
     <DebugType>none</DebugType>
     <WebView2SdkVersion>1.0.4258.31</WebView2SdkVersion>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Product>AdsWork JS 本地管理</Product>
-    <Description>本地 JS 打包、下载、归档、安装与备份恢复工具</Description>
+    <Product>AdsWork 本地与服务器管理</Product>
+    <Description>本地 JS 打包、下载、归档、安装、备份恢复与 Jumpserver 分支管理工具</Description>
+    <Version>0.9.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../JsLocalManager.Core/JsLocalManager.Core.csproj" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="$(WebView2SdkVersion)" />
     <EmbeddedResource Include="../Assets/AppIcon.png" LogicalName="AppIcon.png" />
     <EmbeddedResource Include="../../Shared/WebUI/*" LogicalName="WebUI.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../Resources/ServerUI/*" LogicalName="WebUI.%(Filename)%(Extension)" />
   </ItemGroup>
   <Target Name="RemoveUnusedWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
     <ItemGroup>

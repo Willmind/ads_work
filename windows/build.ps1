@@ -4,9 +4,9 @@ Set-StrictMode -Version Latest
 Push-Location $PSScriptRoot
 try {
     $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
-    $version = '0.8.0'
+    $version = '0.9.0'
     $distRoot = Join-Path $PSScriptRoot '..\dist'
-    $packageName = "AdsWork-JS-Manager-Windows-x64-$version"
+    $packageName = "AdsWork-Tools-Windows-x64-$version"
     $packageDir = Join-Path $distRoot $packageName
     $zipPath = Join-Path $distRoot "$packageName.zip"
     $publishDir = Join-Path ([System.IO.Path]::GetTempPath()) ('ads-work-publish-' + [Guid]::NewGuid().ToString('N'))
@@ -29,6 +29,8 @@ try {
         Copy-Item (Join-Path $publishDir $file) $packageDir
     }
     Copy-Item 'README.md' $packageDir
+    Copy-Item 'VERIFICATION.md' $packageDir
+    Copy-Item (Join-Path $report 'report.json') (Join-Path $packageDir 'Windows-WebView2-report.json')
     Copy-Item 'Licenses' $packageDir -Recurse
     Copy-Item '..\Shared\WebUI\lucide.LICENSE.txt' (Join-Path $packageDir 'Licenses\Lucide.LICENSE.txt')
     $sums = @('AdsWorkJsManager.exe', 'WebView2Loader.dll', 'MicrosoftEdgeWebview2Setup.exe') | ForEach-Object {

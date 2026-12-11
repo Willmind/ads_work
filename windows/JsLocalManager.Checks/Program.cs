@@ -18,6 +18,12 @@ internal static class Program
         Directory.CreateDirectory(Root);
         try
         {
+            if (args.Length is 4 or 5 && args[0] == "--ssh-loopback")
+            {
+                checks = await ServerChecks.RunLoopbackAsync(int.Parse(args[1]), args[2], args[3], args.ElementAtOrDefault(4));
+                Console.WriteLine($"真实 SSH.NET 本机交互验证通过：{checks} 项断言；仅访问 127.0.0.1 模拟服务器。");
+                return 0;
+            }
             if (args.Length > 0 && args[0] == "--integration")
             {
                 await IntegrationChecks(args);
@@ -32,6 +38,8 @@ internal static class Program
             Console.WriteLine("PASS Windows 默认路径与设置持久化");
             await ProtocolChecks();
             Console.WriteLine("PASS 本地页面来源、操作白名单与消息参数检查");
+            checks += await ServerChecks.RunAsync(Root);
+            Console.WriteLine("PASS 服务器配置、主机指纹、离线交互流程与失败保护");
             await DownloadChecks();
             Console.WriteLine("PASS 只读下载、跳转限制、MD5 与异常处理");
             await BuildDirectoryChecks();

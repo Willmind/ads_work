@@ -2,6 +2,9 @@ import { connect, request, subscribe } from './bridge.js';
 import { entrance, installDisclosures, showToast, dismiss, refreshFeedback } from './motion.js';
 const $ = selector => document.querySelector(selector);
 const keys = ['host', 'port', 'username', 'privateKeyPath', 'projectPath', 'firstMenuChoice', 'secondMenuChoice', 'branch'];
+const recentToggle = $('#toggleRecentBranches');
+const recentMenu = $('#recentBranches');
+const recentOptions = $('#recentBranchOptions');
 let state;
 let initialized = false;
 let toastTimer;
@@ -36,6 +39,8 @@ function applyState(next, force = false) {
     button.disabled = button.dataset.refreshing === 'true' || (action === 'cancel' ? next.stopping || !next.busy : action === 'copyLog' ? !next.logs : next.busy);
   }
   $('#openBranches').disabled = next.localBusy;
+  recentToggle.disabled = next.busy;
+  if (next.busy) closeRecentBranches();
   $('#deploy').disabled = next.busy || !$('#branch').value.trim();
   for (const id of ['cancel', 'dialogCancel']) $(`#${id}`).hidden = !next.busy || next.localBusy;
   $('[data-action=clearLog]').disabled = next.busy || !next.logs;
@@ -78,11 +83,35 @@ function renderBranches() {
   empty.textContent = state.busy ? '正在加载，请稍候…' : state.operation?.state === 'failure' ? state.operation.message : state.branches.length ? '没有匹配的分支，试试其他关键词。' : '暂无分支列表，请点击下方“加载分支”。';
   const results = $('#branchResults'); results.replaceChildren(); results.hidden = state.busy;
   for (const branch of branches.slice(0, 200)) {
-    const button = document.createElement('button'); button.type = 'button'; button.className = 'branch-option';
-    button.textContent = branch; button.setAttribute('aria-current', String(branch === state.settings.branch));
-    button.disabled = button.dataset.refreshing === 'true' || state.busy; button.addEventListener('click', () => { void action('selectBranch', { branch }); });
-    results.append(button);
+    const option = branchOption(branch, state.settings.branch);
+    option.disabled = state.busy;
+    results.append(option);
   }
+}
+function branchOption(branch, current) {
+  const option = document.createElement('button');
+  option.type = 'button';
+  option.className = 'branch-option';
+  option.textContent = branch;
+  option.setAttribute('aria-current', String(branch === current));
+  option.addEventListener('click', () => { void action('selectBranch', { branch }); });
+  return option;
+}
+function openRecentBranches() {
+  if (recentToggle.disabled || !recentMenu.hidden) return;
+  const branches = state.recentBranches ?? [];
+  const current = $('#branch').value.trim();
+  recentOptions.replaceChildren(...branches.map(branch => branchOption(branch, current)));
+  $('#recentBranchEmpty').hidden = branches.length > 0;
+  recentMenu.hidden = false;
+  recentToggle.setAttribute('aria-expanded', 'true');
+  recentOptions.firstElementChild?.focus({ preventScroll: true });
+}
+function closeRecentBranches(restoreFocus = false) {
+  if (recentMenu.hidden) return;
+  recentMenu.hidden = true;
+  recentToggle.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) recentToggle.focus({ preventScroll: true });
 }
 function toast(message) {
   clearTimeout(toastTimer); $('#toast').textContent = message; showToast($('#toast'));
@@ -100,6 +129,7 @@ async function action(name, extra = {}) {
 function openBranches() {
   if (state?.localBusy) return;
   const dialog = $('#branchDialog'); if (dialog.open) return;
+  closeRecentBranches();
   renderBranches(); dialog.showModal(); entrance(dialog); $('#branchSearch').focus();
 }
 function closeBranches() {
@@ -124,6 +154,26 @@ for (const key of keys) {
   input.addEventListener('change', () => { void action('saveSettings'); });
 }
 $('#branch').addEventListener('input', () => { $('#deploy').disabled = state?.busy || !$('#branch').value.trim(); });
+recentToggle.addEventListener('click', () => recentMenu.hidden ? openRecentBranches() : closeRecentBranches(true));
+recentToggle.addEventListener('keydown', event => {
+  if (event.key !== 'ArrowDown') return;
+  event.preventDefault();
+  openRecentBranches();
+});
+recentOptions.addEventListener('click', event => {
+  if (event.target.closest('button')) closeRecentBranches(true);
+});
+recentOptions.addEventListener('keydown', moveBranchFocus);
+$('.branch-field').addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || recentMenu.hidden) return;
+  event.preventDefault();
+  closeRecentBranches(true);
+});
+for (const eventName of ['pointerdown', 'focusin']) {
+  document.addEventListener(eventName, event => {
+    if (!recentMenu.contains(event.target) && !recentToggle.contains(event.target)) closeRecentBranches();
+  });
+}
 $('#openBranches').addEventListener('click', openBranches);
 $('#closeBranches').addEventListener('click', closeBranches);
 $('#branchDialog').addEventListener('cancel', event => { event.preventDefault(); closeBranches(); });
@@ -141,12 +191,13 @@ $('#branchSearch').addEventListener('keydown', event => {
   event.preventDefault(); const first = $('#branchResults button');
   if (event.key === 'Enter') first?.click(); else first?.focus();
 });
-$('#branchResults').addEventListener('keydown', event => {
+function moveBranchFocus(event) {
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-  event.preventDefault(); const buttons = [...$('#branchResults').children]; const index = buttons.indexOf(document.activeElement);
+  event.preventDefault(); const buttons = [...event.currentTarget.children]; const index = buttons.indexOf(document.activeElement);
   const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length;
   buttons[next]?.focus();
-});
+}
+$('#branchResults').addEventListener('keydown', moveBranchFocus);
 subscribe((event, snapshot) => { if (event === 'state') applyState(snapshot); });
 try { await connect(); const result = await request('state'); applyState(result.snapshot); }
 catch (error) { $('#progressSection').hidden = false; $('#operationCard').dataset.state = 'failure'; $('#stage').textContent = '无法连接应用'; $('#status').textContent = error.message; }

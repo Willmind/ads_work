@@ -8,6 +8,7 @@ internal sealed class DesktopController
 {
     private readonly Form owner;
     private readonly Action<string, object> publish;
+    private readonly Func<bool> serverBusy;
     private readonly ArchiveStore archive;
     private readonly SettingsStore settingsStore;
     private readonly DownloadClient downloader = new();
@@ -21,9 +22,10 @@ internal sealed class DesktopController
     private DateTime lastLogPublish;
     public bool Busy => operation is not null || confirmingClear;
 
-    internal DesktopController(Form owner, string root, Action<string, object> publish)
+    internal DesktopController(Form owner, string root, Action<string, object> publish, Func<bool>? serverBusy = null)
     {
         this.owner = owner; this.publish = publish;
+        this.serverBusy = serverBusy ?? (() => false);
         archive = new ArchiveStore(root); settingsStore = new SettingsStore(root);
         settings = settingsStore.Load();
         _ = archive.Load();
@@ -37,7 +39,7 @@ internal sealed class DesktopController
         {
             settings, records = index.Artifacts,
             backups = index.Backups.Where(backup => target is not null && DataLocation.SamePath(backup.TargetPath, target)),
-            busy = Busy, stopping, logs = string.Join('\n', logs), operation = status, selectedId
+            busy = Busy || serverBusy(), stopping, logs = string.Join('\n', logs), operation = status, selectedId
         };
     }
 
@@ -56,7 +58,7 @@ internal sealed class DesktopController
             if (logs.Count > 0) Clipboard.SetText(string.Join('\n', logs));
             return new { message = "日志已复制" };
         }
-        if (Busy) throw new UserVisibleException("当前操作尚未结束，请稍后重试。");
+        if (Busy || serverBusy()) throw new UserVisibleException("当前操作尚未结束，请稍后重试。");
         if (request.Action == "copyBuildFile") return await CopyBuildFileAsync(request);
         ReadSettings(args);
         switch (request.Action)

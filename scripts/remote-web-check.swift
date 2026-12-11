@@ -55,6 +55,9 @@ struct RemoteWebCheck {
                 try check(view.url == MacWebAssets.serverPage, "真实 Mac 服务器页面来源")
                 try check((try await js("document.querySelector('#host').value")) as? String == settings.host, "沿用已有本机配置")
                 try check((try await js("!document.querySelector('#connectionDisclosure').open")) as? Bool == true, "已配置时折叠连接信息")
+                _ = try await js("document.querySelector('#toggleRecentBranches').click()")
+                try check((try await js("!document.querySelector('#recentBranches').hidden && !document.querySelector('#recentBranchEmpty').hidden")) as? Bool == true, "已有配置无历史时正常展示空状态")
+                _ = try await js("document.querySelector('#toggleRecentBranches').click()")
                 _ = try await js("document.querySelector('#connectionDisclosure>summary').click()")
                 try check((try await js("document.querySelector('#connectionDisclosure').open")) as? Bool == true, "连接设置展开")
                 try await Task.sleep(nanoseconds: 250_000_000)
@@ -90,6 +93,27 @@ struct RemoteWebCheck {
                 _ = try await js("document.querySelector('#openBranches').click();document.querySelector('#branchSearch').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))")
                 try await wait { (try await js("!document.querySelector('#branchDialog').open")) as? Bool == true }
                 try check((try await js("document.activeElement.id")) as? String == "openBranches", "Mac 弹窗 Esc 关闭并恢复焦点")
+                try check(AppModel(defaults: defaults).recentBranches == ["feature/login"], "选择具体分支后写入本机历史")
+                _ = try await js("document.querySelector('#branch').value='release/manual';document.querySelector('#branch').dispatchEvent(new Event('input'))")
+                try await wait { model.settings.branch == "release/manual" }
+                try check(model.recentBranches == ["feature/login"], "键入分支名时不写入历史")
+                model.run(.deploy)
+                try await wait { !model.isRunning }
+                try check(model.state == .success("分支切换和拉取完成"), "手动输入分支可通过离线模拟部署")
+                try check(AppModel(defaults: defaults).recentBranches == ["release/manual", "feature/login"], "成功部署的分支保存到历史首位")
+                model.settings.projectPath = "/path/to/another-project"
+                try check(model.recentBranches.isEmpty, "不同项目各自使用分支历史")
+                model.settings.projectPath = settings.projectPath
+                try check(model.branches.isEmpty, "切换项目后原分支列表已清空")
+                _ = try await js("document.documentElement.dataset.beforeReload='true'")
+                view.reload()
+                try await wait { (try? await js("document.documentElement.dataset.ready==='true' && !document.documentElement.dataset.beforeReload")) as? Bool == true }
+                _ = try await js("document.querySelector('#toggleRecentBranches').click()")
+                try check((try await js("Array.from(document.querySelectorAll('#recentBranchOptions button'), button => button.textContent).join(',')")) as? String == "release/manual,feature/login", "重载页面后仍可查看本机历史")
+                _ = try await js("document.querySelector('#recentBranchOptions button:last-child').click()")
+                try await wait { (try await js("document.querySelector('#branch').value")) as? String == "feature/login" }
+                try check(model.recentBranches == ["feature/login", "release/manual"], "未加载远程分支时也可回填历史并更新顺序")
+                try check(confirmations == 1 && !model.isRunning, "点历史项不会发起部署或弹出确认")
                 _ = try await js("document.querySelector('[data-action=syncBranches]').click()")
                 try await wait { model.isRunning }
                 try await wait { !model.isRunning }

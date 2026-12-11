@@ -12,7 +12,7 @@ internal static class Program
         catch (Exception error)
         {
             MessageBox.Show("工具启动失败：" + error.Message + "\n\n本地数据目录：" + DataLocation.DefaultRoot,
-                "AdsWork JS 本地管理", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                "AdsWork 本地与服务器管理", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }

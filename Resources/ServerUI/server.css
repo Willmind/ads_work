@@ -9,8 +9,24 @@
 .menu-row .helper { margin: 0; }
 .menu-arrow { color: var(--muted); }
 .form-footer { margin: 0; padding-left: var(--field-offset); }
-.deploy-card { padding: var(--card-inset); }
-.branch-row input { flex: 1; min-width: 0; }
+.deploy-card { padding: var(--card-inset); overflow: visible; }
+.branch-field { position: relative; flex: 1; min-width: 0; }
+.branch-field input { display: block; width: 100%; padding-right: 36px; }
+#toggleRecentBranches {
+  position: absolute; inset: 1px 1px auto auto; width: 32px;
+  height: calc(var(--control-height) - 2px); min-height: 0; padding: 0;
+  border: 0; background: transparent; color: var(--secondary); box-shadow: none;
+}
+#toggleRecentBranches:hover:enabled, #toggleRecentBranches[aria-expanded=true] { background: #edf4ff; color: #0075ed; }
+#toggleRecentBranches .icon { transform: rotate(90deg); }
+#toggleRecentBranches[aria-expanded=true] .icon { transform: rotate(-90deg); }
+.recent-branches {
+  position: absolute; z-index: 2; inset: calc(100% + 5px) 0 auto; max-height: 248px; overflow: auto;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 4px;
+  box-shadow: 0 10px 28px #17223d20;
+}
+.recent-branch-title { padding: 5px 10px; color: var(--secondary); font-size: 11px; font-weight: 600; }
+.recent-branch-empty { margin: 0; padding: 4px 10px 10px; color: var(--secondary); font-size: 12px; }
 .remote-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .deploy-card > .action-row, .deploy-card > .helper { margin-left: var(--field-offset); }
 .deploy-card > .helper { margin-top: 12px; }

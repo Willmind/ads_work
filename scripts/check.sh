@@ -8,6 +8,7 @@ xcrun swiftc -parse-as-library \
     "$PROJECT_DIR/Sources/MixWebDeploy/ConfigValidator.swift" \
     "$PROJECT_DIR/Sources/MixWebDeploy/OutputParser.swift" \
     "$PROJECT_DIR/Sources/MixWebDeploy/ExpectProgram.swift" \
+    "$PROJECT_DIR/Sources/MixWebDeploy/LocalBuildProcess.swift" \
     "$PROJECT_DIR/Sources/MixWebDeploy/AppModel.swift" \
     "$PROJECT_DIR/scripts/self-check.swift" \
     -o "$PROJECT_DIR/.build/self-check"

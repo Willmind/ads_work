@@ -1,6 +1,6 @@
 # Mix Web 部署工具
 
-macOS 和 Windows 的 JS 管理共用 `Shared/WebUI` 中的 HTML/CSS 页面。Mac 通过系统 WKWebView 接入既有 Swift 本地功能，支持本地 JS 打包、下载、归档、搜索、安装与备份恢复，也保留通过 Jumpserver 管理服务器 Git 分支的功能。Windows 版为独立的 JS 本地管理工具，仅包含本地操作，不包含服务器管理。
+macOS 和 Windows 的 JS 管理共用 `Shared/WebUI` 中的 HTML/CSS 页面。Mac 通过系统 WKWebView 接入既有 Swift 本地功能，支持本地 JS 打包、下载、归档、搜索、安装与备份恢复，也保留通过 Jumpserver 管理服务器 Git 分支的功能。Windows 0.9.0 保留 JS 本地管理并新增服务器分支管理，复用 `Resources/ServerUI` 页面，由 C# + SSH.NET 实现服务器连接与 Git 操作。
 
 ## 安全原则
 
@@ -49,6 +49,8 @@ dist/Mix Web 部署工具.app
 “刷新分支”只读取服务器上现有的 `origin` 分支记录，不执行 `fetch`；仍需要建立 SSH 连接并进入 Jumpserver。若找不到新建分支，点击“同步远程”，执行 `git fetch --prune origin` 后重新读取列表。两种操作均不切换工作区分支。
 
 “选择分支”入口始终可打开；执行操作期间弹窗显示当前进度，完成后允许选择。分支列表仅保存在本次运行的内存中，重启应用后需要重新加载；加载失败时弹窗提供错误说明和重试入口。
+
+在 Mac 和 Windows 上，点击目标分支输入框右侧的下拉按钮，可以查看这台电脑上当前连接和项目最近使用的 10 个分支。选择分支或成功部署后，记录会去重并移到最前面，重启后仍保留。手动输入时不会写入历史。从历史记录选中分支只会回填，部署仍需点击“切换并拉取”并确认。
 
 分支读取使用基础 `%(refname)` 格式，避免依赖服务器 Git 的 `strip` 格式修饰符。读取失败会区分非 Git 仓库、sudo 授权、仓库属主及文件权限等常见原因；未识别的错误保留退出码，不显示包含内部信息的原始诊断。工具不会自动修改服务器权限或 Git 信任配置。
 
@@ -101,7 +103,7 @@ JS 文件必须为非空普通 UTF-8 文件，上限 100 MB；通过 JavaScriptC
 
 打包和清空期间共用项目内 `.ads-work-build.lock`，避免同时构建或删除；应用异常退出后若锁仍存在，请先确认没有构建进程，再删除该锁文件。本地 JS 库使用文件锁避免多个窗口同时更新索引。操作进行时暂时禁止启动其他本地或远程任务。
 
-Windows x64 版使用本地 HTML/CSS + WebView2 界面，详见 [Windows 使用与构建说明](windows/README.md)。默认项目目录为 `C:\install\mix_client`，目标 lib 使用当前用户 `%APPDATA%\adspower_global\cwd_global\lib`，两者均可在界面修改并保存。发布 ZIP 位于 `dist/AdsWork-JS-Manager-Windows-x64-0.8.0.zip`，完整解压后运行 `AdsWorkJsManager.exe`；自带 .NET 运行环境，界面另需 WebView2 Runtime。缺少时可通过随包提供的微软官方引导程序安装。仅本地打包功能需要 Node/npm、Git 和项目依赖。
+Windows x64 版使用本地 HTML/CSS + WebView2 界面，详见 [Windows 使用与构建说明](windows/README.md)。默认项目目录为 `C:\install\mix_client`，目标 lib 使用当前用户 `%APPDATA%\adspower_global\cwd_global\lib`，两者均可在界面修改并保存。Windows 0.9.0 发布 ZIP 为 `dist/AdsWork-Tools-Windows-x64-0.9.0.zip`，完整解压后运行 `AdsWorkJsManager.exe`；自带 .NET 运行环境和 SSH 库，界面另需 WebView2 Runtime。缺少时可通过随包提供的微软官方引导程序安装。仅本地打包功能需要 Node/npm、Git 和项目依赖；服务器管理不要求在 Windows 安装本地 Git 或 SSH 客户端。
 
 ## 0.6.0 共用 HTML 界面
 
@@ -111,7 +113,7 @@ Mac 的 JS 本地管理改用与 Windows 相同的 HTML 页面，统一圆角卡
 
 功能图标统一使用 Lucide（`lucide-static` 1.58.0），仅将实际使用的 20 个 SVG 收录到共用的 `Shared/WebUI/icons.svg`，两页按需引用同一份资源。统一使用 24 × 24 画布、2 单位笔画和圆角端点，常规显示尺寸为 16px；装饰图标不重复进入屏幕阅读器。蓝色盒子 Logo 保留。上游完整许可证见 `Shared/WebUI/lucide.LICENSE.txt`，随 Mac 应用资源分发，Windows 构建时同时复制到包内 `Licenses` 目录。图标无需联网或额外的运行时依赖。
 
-Mac 的路径配置、本地历史和备份沿用原存储位置；服务器分支管理也使用 HTML，复用同一套样式与动画，入口位于窗口顶部工作区切换。连接表单自动保存、分支搜索弹窗、运行阶段和脱敏日志继续调用原有 Swift 核心；切换并拉取保留原生确认弹窗。该页面只包含在 Mac 版，Windows 仍仅提供 JS 本地管理。新版包为 `dist/Mix Web 部署工具-0.8.0.zip`（Apple Silicon）。
+Mac 的路径配置、本地历史和备份沿用原存储位置；服务器分支管理也使用 HTML，复用同一套样式与动画，入口位于窗口顶部工作区切换。连接表单自动保存、分支搜索弹窗、运行阶段和脱敏日志继续调用原有 Swift 核心；切换并拉取保留原生确认弹窗。Windows 从 0.9.0 起也包含该页面及独立 C# 服务器核心。Mac 包仍为 `dist/Mix Web 部署工具-0.8.0.zip`（Apple Silicon），本次不修改 Mac 连接实现或个人配置。
 
 ## 本地验证
 

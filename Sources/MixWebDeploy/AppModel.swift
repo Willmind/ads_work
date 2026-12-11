@@ -29,6 +29,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var isStopping = false
 
     private let defaultsKey = "MixWebDeploy.settings.v1"
+    private let branchHistoryKey = "MixWebDeploy.branchHistory.v1"
+    private var branchHistory: [String: [String]]
     private var process: Process?
     private var pipe: Pipe?
     private var temporaryScriptURL: URL?
@@ -49,12 +51,25 @@ final class AppModel: ObservableObject {
     init(defaults: UserDefaults = .standard, expectSource: String = ExpectProgram.source) {
         self.defaults = defaults
         self.expectSource = expectSource
+        branchHistory = defaults.data(forKey: branchHistoryKey).flatMap {
+            try? JSONDecoder().decode([String: [String]].self, from: $0)
+        } ?? [:]
         if let data = defaults.data(forKey: defaultsKey),
            let saved = try? JSONDecoder().decode(AppSettings.self, from: data) {
             settings = saved
         } else {
             settings = .defaults
         }
+    }
+
+    var recentBranches: [String] { branchHistory[historyScope(for: settings)] ?? [] }
+
+    func selectBranch(_ branch: String) throws {
+        guard branches.contains(branch) || recentBranches.contains(branch) else {
+            throw LocalBuildError.message("请选择列表中的有效分支。")
+        }
+        settings.branch = branch
+        rememberBranch(settings)
     }
 
     var connectionNeedsAttention: Bool {
@@ -207,6 +222,19 @@ final class AppModel: ObservableObject {
         defaults.set(data, forKey: defaultsKey)
     }
 
+    private func historyScope(for settings: AppSettings) -> String {
+        [settings.host.lowercased(), settings.port, settings.username, settings.projectPath,
+         settings.firstMenuChoice, settings.secondMenuChoice].joined(separator: "\n")
+    }
+
+    private func rememberBranch(_ settings: AppSettings) {
+        let scope = historyScope(for: settings)
+        let previous = branchHistory[scope] ?? []
+        guard previous.first != settings.branch else { return }
+        branchHistory[scope] = [settings.branch] + previous.filter { $0 != settings.branch }.prefix(9)
+        if let data = try? JSONEncoder().encode(branchHistory) { defaults.set(data, forKey: branchHistoryKey) }
+    }
+
     private func writeTemporaryExpectScript() throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("mix-web-deploy-\(UUID().uuidString).exp")
@@ -281,6 +309,7 @@ final class AppModel: ObservableObject {
             let elapsed = Int(Date().timeIntervalSince(startedAt ?? Date()))
             let detail = action == .deploy ? "\(runSettings?.branch ?? "") · \(commitSHA ?? "提交号未返回") · " : ""
             resultSummary = LogRedactor(settings: runSettings ?? settings).redact("\(detail)\(Date().formatted(date: .omitted, time: .shortened)) · 耗时 \(elapsed) 秒")
+            if action == .deploy, let runSettings { rememberBranch(runSettings) }
             state = .success(message)
             appendLocalLog(message)
             if let resultSummary { appendLocalLog(resultSummary) }

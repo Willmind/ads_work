@@ -29,7 +29,19 @@
   <section aria-labelledby="deployTitle">
     <div class="section-heading"><h2 id="deployTitle"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#git-branch"/></svg>部署操作</h2></div>
     <div class="card deploy-card">
-      <div class="path-row branch-row"><label for="branch">目标分支</label><input id="branch" type="text" spellcheck="false" autocomplete="off" placeholder="输入目标分支，例如 develop"><button id="openBranches" type="button"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#search"/></svg>选择分支</button></div>
+      <div class="path-row branch-row">
+        <label for="branch">目标分支</label>
+        <div class="branch-field">
+          <input id="branch" type="text" spellcheck="false" autocomplete="off" placeholder="输入目标分支，例如 develop">
+          <button id="toggleRecentBranches" type="button" aria-label="最近分支" title="最近分支" aria-controls="recentBranches" aria-expanded="false" disabled><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#chevron-right"/></svg></button>
+          <div id="recentBranches" class="recent-branches" role="group" aria-labelledby="recentBranchTitle" hidden>
+            <div id="recentBranchTitle" class="recent-branch-title">最近分支</div>
+            <p id="recentBranchEmpty" class="recent-branch-empty">在「选择分支」中选中的分支会出现在这里。</p>
+            <div id="recentBranchOptions"></div>
+          </div>
+        </div>
+        <button id="openBranches" type="button"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#search"/></svg>选择分支</button>
+      </div>
       <div class="action-row"><div class="remote-actions"><button type="button" data-action="test"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#plug"/></svg>检查连接</button><button type="button" data-action="branches" data-refresh><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#refresh-cw"/></svg>刷新分支</button><button type="button" data-action="syncBranches"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#download"/></svg>同步远程</button></div><div class="button-group"><button id="cancel" type="button" class="danger" data-action="cancel" hidden>停止</button><button id="deploy" type="button" class="primary" data-action="deploy"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" focusable="false"><use href="icons.svg#download"/></svg>切换并拉取</button></div></div>
       <p id="branchListMessage" class="helper">快速刷新读取服务器已有记录；新建分支请点“同步远程”</p>
     </div>

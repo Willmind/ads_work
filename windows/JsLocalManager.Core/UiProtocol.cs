@@ -7,14 +7,17 @@ public sealed record UiRequest(string Id, string Action, JsonElement Args);
 public static class UiProtocol
 {
     public const string Page = "https://adswork.local/index.html";
+    public const string ServerPage = "https://adswork.local/server.html";
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly HashSet<string> Actions = ["state", "buildFiles", "copyBuildFile", "clearBuild", "saveSettings", "chooseProject", "chooseLibrary", "buildSave", "buildInstall", "download", "import", "install", "updateMetadata", "restore", "openArchive", "copyLog", "cancel"];
+    private static readonly HashSet<string> ServerActions = ["state", "saveSettings", "choosePrivateKey", "test", "branches", "syncBranches", "selectBranch", "deploy", "cancel", "copyLog", "clearLog"];
 
     public static UiRequest Parse(string origin, string json)
     {
-        if (origin != Page || json.Length > 65536) throw new UserVisibleException("页面来源或消息长度无效。");
+        if ((origin != Page && origin != ServerPage) || json.Length > 65536) throw new UserVisibleException("页面来源或消息长度无效。");
         var request = JsonSerializer.Deserialize<UiRequest>(json, Json) ?? throw new UserVisibleException("本地请求无效。");
-        if (!Guid.TryParseExact(request.Id, "D", out _) || !Actions.Contains(request.Action) || request.Args.ValueKind != JsonValueKind.Object)
+        var allowed = origin == ServerPage ? ServerActions : Actions;
+        if (!Guid.TryParseExact(request.Id, "D", out _) || !allowed.Contains(request.Action) || request.Args.ValueKind != JsonValueKind.Object)
             throw new UserVisibleException("不支持的本地请求。");
         return request;
     }

@@ -51,9 +51,7 @@ final class RemoteWebBridge: MacWebChannel {
             guard let operation = RemoteAction(rawValue: action) else { break }
             model.run(operation)
         case "selectBranch":
-            let branch = try text(args, "branch")
-            guard model.branches.contains(branch) else { throw LocalBuildError.message("请选择当前列表中的有效分支。") }
-            model.settings.branch = branch
+            try model.selectBranch(text(args, "branch"))
         case "deploy":
             guard let error = ConfigValidator.validate(settings: model.settings, action: .deploy) else {
                 requestDeploy()
@@ -87,7 +85,7 @@ final class RemoteWebBridge: MacWebChannel {
         return ["settings": ["host": settings.host, "port": settings.port, "username": settings.username,
                 "privateKeyPath": settings.privateKeyPath, "projectPath": settings.projectPath,
                 "firstMenuChoice": settings.firstMenuChoice, "secondMenuChoice": settings.secondMenuChoice, "branch": settings.branch],
-                "branches": model.branches, "branchListMessage": model.branchListMessage,
+                "branches": model.branches, "recentBranches": model.recentBranches, "branchListMessage": model.branchListMessage,
                 "connectionNeedsAttention": model.connectionNeedsAttention, "busy": model.isRunning || localBusy(),
                 "localBusy": localBusy(), "stopping": model.isStopping, "logs": model.logText, "operation": operation]
     }
