@@ -3,7 +3,7 @@
 set -euo pipefail
 
 PROJECT_DIR="${0:A:h:h}"
-APP_NAME="Mix Web 部署工具"
+APP_NAME="$(/usr/bin/plutil -extract CFBundleName raw -o - "$PROJECT_DIR/Resources/Info.plist")"
 EXECUTABLE_NAME="MixWebDeploy"
 DIST_DIR="$PROJECT_DIR/dist"
 APP_DIR="$DIST_DIR/$APP_NAME.app"

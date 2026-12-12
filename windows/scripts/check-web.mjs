@@ -43,6 +43,8 @@ try {
     check(await page.locator('#selection').isHidden(), `空结果隐藏编辑操作 ${width}`);
     await page.locator('#search').fill('窗口 同步');
     check(await page.locator('#records tr').count() === 1, `组合搜索 ${width}`);
+    check(await page.locator('#recordEditor').isHidden() && await page.locator('[data-action=install]').isVisible(), `历史记录先显示使用动作 ${width}`);
+    await page.locator('#editMetadata').click();
     await page.locator('#editNote').fill('<img src=x onerror=alert(1)>');
     await page.locator('[data-action=updateMetadata]').click();
     await page.locator('#search').fill('');

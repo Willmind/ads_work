@@ -1,5 +1,5 @@
 import { connect, request, subscribe } from './bridge.js';
-import { entrance, resizeCard, toast, renderStatus, renderLogContent, installDisclosures, createTabs, createSelectPicker, refreshFeedback } from './motion.js';
+import { entrance, resizeCard, toast, renderStatus, renderLogContent, installDisclosures, updateProjectName, createTabs, createSelectPicker, refreshFeedback } from './motion.js';
 import { createBuildDirectory } from './build-directory.js';
 const $ = selector => document.querySelector(selector);
 let state = { records: [], backups: [], busy: false, logs: '', operation: null };
@@ -7,7 +7,7 @@ let selectedId;
 let mode = 'build';
 let initialized = false;
 let refreshingWorkspace = false;
-const adsPowerButton = $('#adsPowerStatus');
+const adsPowerStatus = $('#adsPowerStatus');
 const workspaceButton = $('#refreshWorkspaceStatus');
 const workspaceFeedback = $('#workspaceStatusFeedback');
 installDisclosures();
@@ -27,9 +27,9 @@ function applyState(next, updatePaths = false) {
   const oldSettings = state.settings;
   const oldBusy = state.busy;
   state = next;
-  $('#localContext').hidden = !next.branchSummary;
+  $('#localContext').hidden = !next.branchSummary && !next.canRefreshWorkspaceStatus;
   $('#installedVersion').textContent = next.installedVersion || '—';
-  adsPowerButton.hidden = workspaceButton.hidden = !next.canRefreshWorkspaceStatus;
+  adsPowerStatus.hidden = workspaceButton.hidden = !next.canRefreshWorkspaceStatus;
   $('#workspaceBadge').hidden = !!next.canRefreshWorkspaceStatus;
   if (oldSettings && (oldSettings.projectPath !== next.settings.projectPath || oldSettings.libraryPath !== next.settings.libraryPath)) {
     setWorkspaceFeedback('', '');
@@ -91,10 +91,12 @@ function select(id) {
 }
 function renderSelection() {
   const record = state.records.find(item => item.id === selectedId);
-  $('#selection').hidden = !record;
-  if (!record) return;
-  // Preserve a draft while an unrelated status/progress event arrives.
   const selection = $('#selection');
+  selection.hidden = !record;
+  if (!record || selection.dataset.id !== record.id) setRecordEditor(false);
+  if (!record) return;
+  $('#selectedVersion').textContent = record.version;
+  // Preserve a draft while an unrelated status/progress event arrives.
   const metadata = JSON.stringify([record.id, record.version, record.note]);
   if (selection.dataset.metadata !== metadata) {
     $('#editVersion').value = record.version;
@@ -104,6 +106,23 @@ function renderSelection() {
   selection.dataset.id = record.id;
   $('#fileDetails').textContent = `${record.fileName} · ${(record.size / 1048576).toFixed(2)} MB\nMD5: ${record.md5}\nSHA-256: ${record.sha256}`;
 }
+function setRecordEditor(open) {
+  $('#recordEditor').hidden = !open;
+  const trigger = $('#editMetadata');
+  trigger.setAttribute('aria-expanded', String(open));
+  trigger.textContent = open ? '收起编辑' : '编辑记录';
+}
+$('#editMetadata').addEventListener('click', () => {
+  const open = $('#recordEditor').hidden;
+  setRecordEditor(open);
+  if (open) $('#editNote').focus();
+});
+$('#recordEditor').addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.isComposing || state.busy) return;
+  event.preventDefault();
+  setRecordEditor(false);
+  $('#editMetadata').focus();
+});
 function renderBackups() {
   const previous = $('#backups').value;
   $('#backups').replaceChildren();
@@ -115,7 +134,13 @@ function renderBackups() {
   $('#backupCount').textContent = String(state.backups.length);
   $('#backupEmpty').hidden = state.backups.length > 0;
   $('#backupControls').hidden = state.backups.length === 0;
+  updateBackupActions();
 }
+function updateBackupActions() {
+  const latest = state.backups[0];
+  $('[data-action="restoreLatest"]').hidden = !latest || latest.id === $('#backups').value;
+}
+$('#backups').addEventListener('change', updateBackupActions);
 function renderOperation() {
   const operation = state.operation;
   const wasHidden = $('#operationCard').hidden;
@@ -130,9 +155,7 @@ function renderOperation() {
 function updateBuildSource() {
   const project = $('#projectPath').value.trim();
   const projectChanged = state.settings && project !== state.settings.projectPath;
-  const projectName = $('#projectName');
-  projectName.textContent = project.split(/[\\/]/).filter(Boolean).at(-1) || project || '尚未选择';
-  projectName.title = project;
+  updateProjectName(project);
   $('#localBranch').textContent = projectChanged ? '正在编辑项目目录' : state.branchSummary || '—';
   const hint = $('#buildSourceHint');
   hint.hidden = mode !== 'build';
@@ -164,11 +187,10 @@ function setBusy() {
     if (button.dataset.action === 'cancel') { button.disabled = !!state.stopping; continue; }
     button.disabled = state.busy || button.dataset.refreshing === 'true';
   }
-  adsPowerButton.disabled = workspaceButton.disabled = state.busy || refreshingWorkspace;
-  adsPowerButton.dataset.tone = refreshingWorkspace ? 'checking' : state.adsPowerRunning ? 'warning' : 'ready';
+  workspaceButton.disabled = state.busy || refreshingWorkspace;
+  adsPowerStatus.dataset.tone = state.adsPowerRunning ? 'warning' : 'ready';
   const processStatus = state.adsPowerRunning ? 'AdsPower 运行中' : 'AdsPower 已退出';
-  adsPowerButton.querySelector('span').textContent = refreshingWorkspace ? 'AdsPower 检测中' : processStatus;
-  adsPowerButton.setAttribute('aria-label', refreshingWorkspace ? '正在检测 AdsPower' : `${processStatus}，点击刷新状态`);
+  if (adsPowerStatus.textContent !== processStatus) adsPowerStatus.textContent = processStatus;
   workspaceButton.querySelector('span').textContent = refreshingWorkspace ? '刷新中…' : '刷新状态';
   for (const id of inputs) $(`#${id}`).disabled = state.busy;
   $('[data-action=copyLog]').disabled = !state.logs;
@@ -211,7 +233,6 @@ async function refreshWorkspace(event) {
   const before = workspaceValues(state);
   const paths = state.settings;
   refreshingWorkspace = true;
-  adsPowerButton.setAttribute('aria-busy', 'true');
   setWorkspaceFeedback('loading', '正在检测…');
   setBusy();
   try {
@@ -233,14 +254,12 @@ async function refreshWorkspace(event) {
     setWorkspaceFeedback('error', `刷新失败：${error.message}`);
   } finally {
     refreshingWorkspace = false;
-    adsPowerButton.removeAttribute('aria-busy');
     setBusy();
     if (restoreFocus && document.activeElement === document.body && !trigger.disabled && !trigger.hidden) {
       trigger.focus({ preventScroll: true });
     }
   }
 }
-adsPowerButton.addEventListener('click', refreshWorkspace);
 workspaceButton.addEventListener('click', refreshWorkspace);
 async function action(name) {
   if (state.busy && name !== 'cancel' && name !== 'copyLog') return;

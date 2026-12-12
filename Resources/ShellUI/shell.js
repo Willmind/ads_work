@@ -1,5 +1,5 @@
 import { connect, request, subscribe } from './bridge.js';
-import { createSelectPicker, createTabs, toast, icon, renderLogContent, installDisclosures, moveListFocus, animateMenuOpen, setupDialog } from './motion.js';
+import { createSelectPicker, createTabs, toast, icon, renderLogContent, installDisclosures, updateProjectName, moveListFocus, animateMenuOpen, placeAnchoredMenu, setupDialog } from './motion.js';
 
 const $ = selector => document.querySelector(selector);
 const setDisclosureOpen = installDisclosures();
@@ -7,8 +7,11 @@ const groups = Array.from(document.querySelectorAll('[data-group]'), group => [g
 const actions = name => document.querySelector('[data-action="' + name + '"]');
 const historyPicker = createSelectPicker($('#jsRecords'));
 const kernelPicker = createSelectPicker($('#kernel'));
+const resourceToggle = $('#customResources');
+const resourceEditors = [...document.querySelectorAll('[data-resource-edit]')];
+let resourceSettingsOpen = false;
 const branchDialog = setupDialog($('#branches'), $('#branch'), $('#search'));
-const historyDialog = setupDialog($('#history'), $('#showHistory'));
+const historyDialog = setupDialog($('#history'), $('#showHistory'), $('#historyTitle'));
 const moreBuild = $('#moreBuild');
 const buildMenu = $('#buildMenu');
 let state;
@@ -130,17 +133,38 @@ function renderSync(next) {
   actions('showAdmin').hidden = !expanded;
   actions('showAdmin').disabled = next.busy || next.externalBusy;
   actions('sync').hidden = expanded;
-  actions('sync').disabled = next.externalBusy || next.busy || (!next.arm && !next.intel);
+  actions('sync').disabled = next.externalBusy || next.busy;
   actions('cancelSync').hidden = !next.syncing;
   actions('retrySync').hidden = !next.syncFailed;
   actions('retrySync').disabled = next.busy;
   actions('importCatalog').hidden = next.syncing;
   actions('importCatalog').disabled = next.busy;
-  $('.advanced-actions').hidden = next.syncing;
   $('#manualAdmin').hidden = expanded;
-  $('.notify-check').hidden = expanded;
-  $('[data-field=notifyOnSync]').disabled = next.busy;
+  $('.notify-switch').hidden = expanded;
+  $('#notifyOnSync').disabled = next.busy;
 }
+
+function renderResourceControls(next) {
+  resourceToggle.setAttribute('aria-expanded', String(resourceSettingsOpen));
+  for (const editor of resourceEditors) editor.hidden = !resourceSettingsOpen;
+  $('#keySummary').hidden = resourceSettingsOpen;
+  $('#kernelScopeHint').hidden = !next.allPlatforms;
+  $('#localRow').hidden = !resourceSettingsOpen || next.jsMode !== 'local';
+  const hasHistory = next.jsRecords.length > 0;
+  $('#jsHistoryHint').hidden = hasHistory;
+  $('#jsFile').placeholder = hasHistory ? '选择本地 JS 文件，或从 JS 历史中选取' : '选择本地 JS 文件';
+  $('#jsRecords').hidden = !hasHistory;
+  $('.advanced-actions').hidden = !resourceSettingsOpen || next.syncing;
+}
+
+resourceToggle.addEventListener('click', () => {
+  if (!state) return;
+  resourceSettingsOpen = !resourceSettingsOpen;
+  renderResourceControls(state);
+  for (const [, moveIndicator] of groups) moveIndicator();
+  historyPicker.refresh();
+  kernelPicker.refresh();
+});
 
 function buildHint(next) {
   if (next.syncing) return next.loginNeeded ? '资源同步正在等待后台登录。' : '正在同步随包资源。';
@@ -148,17 +172,26 @@ function buildHint(next) {
   if (next.externalBusy) return '其他工作区的任务正在执行，结束后即可打包。';
   if (!next.sha) return '请选择项目并读取要打包的代码分支。';
   if (!next.version.trim()) return '请输入软件版本。';
-  if (!next.arm && !next.intel) return '请至少选择一种目标架构。';
   return next.official ? '正式包将提交 Apple 公证并校验票据。' : '仅使用 Developer ID 签名，跳过公证。';
+}
+
+function buildPreparation(next) {
+  if (!next.canStart || next.busy || next.syncing || next.externalBusy) return '';
+  if (next.jsMode === 'local' && !next.jsFile) return '开始打包时会先选择本地 JS 文件。';
+  const needsKernel = next.needsLatestKernel || (next.kernelMode === 'chosen' && !next.selectedKernel);
+  const resources = [next.needsLatestJS && '正式版 JS', needsKernel && 'Chrome 内核'].filter(Boolean);
+  return resources.length ? '一键打包会先同步' + resources.join(' 和 ') + '，完成后继续打包。' : '';
 }
 
 function render(next) {
   const previous = state;
   state = next;
   $('#phase').title = $('#phase').textContent = $('#runStatus').textContent = next.phase;
+  $('#phase').hidden = next.syncing || next.syncFailed;
   $('#phase').dataset.tone = $('#runStatus').dataset.tone = next.failed || next.syncFailed ? 'failure' :
     next.loginNeeded || next.waitingForResume ? 'warning' : next.busy || next.syncing ? 'checking' : next.outcome || 'idle';
   $('#project').value = next.project;
+  updateProjectName(next.project);
   $('#branch span').textContent = next.branch || '选择分支';
   $('#branch').disabled = !next.branches.length;
   $('#keySummary').textContent = next.key || '自动';
@@ -172,18 +205,18 @@ function render(next) {
       if (input.value !== next[id]) input.value = next[id];
     }
   }
-  for (const check of document.querySelectorAll('input[type=checkbox]')) check.checked = next[check.dataset.field];
+  $('#notifyOnSync').checked = next.notifyOnSync;
   $('[data-value=catalog]').hidden = !next.catalogJS;
+  renderResourceControls(next);
   for (const [group, moveIndicator] of groups) {
+    const selection = group.getAttribute('role') === 'radiogroup' ? 'aria-checked' : 'aria-selected';
     for (const button of group.querySelectorAll('button')) {
       const active = button.dataset.value === String(next[group.dataset.group]);
-      button.setAttribute('aria-selected', String(active));
+      button.setAttribute(selection, String(active));
       button.tabIndex = active ? 0 : -1;
     }
     moveIndicator();
   }
-  const local = next.jsMode === 'local';
-  $('#localRow').hidden = !local;
   $('#jsFile').value = next.jsFile;
   if (JSON.stringify(previous?.jsRecords) !== JSON.stringify(next.jsRecords)) {
     const placeholder = new Option('JS 历史', '');
@@ -205,6 +238,9 @@ function render(next) {
   }
   renderSync(next);
   $('#signHint').textContent = buildHint(next);
+  const preparation = buildPreparation(next);
+  $('#buildPreparation').textContent = preparation;
+  $('#buildPreparation').hidden = !preparation;
   $('#appVersion').textContent = next.appVersion;
   for (const fieldset of document.querySelectorAll('fieldset')) fieldset.disabled = next.busy || next.syncing || next.externalBusy;
   historyPicker.refresh();
@@ -215,6 +251,9 @@ function render(next) {
   if (moreBuild.matches(':disabled')) closeBuildMenu();
   else positionBuildMenu();
   actions('open').disabled = !next.hasOutput;
+  $('#buildOutput').hidden = !next.hasOutput;
+  $('#outputCaption').textContent = next.outputComplete ? '最近输出' : '未完成的输出';
+  $('#outputName').textContent = next.outputName || '';
   actions('cancel').hidden = !next.busy;
   actions('retry').hidden = next.busy || next.syncing || !next.canRetry;
   const log = $('#log');
@@ -231,16 +270,21 @@ function render(next) {
 function renderBranches() {
   const query = $('#search').value.toLowerCase().trim();
   const refs = state.branches.filter(ref => ref.toLowerCase().includes(query));
+  const results = $('#results');
+  results.parentElement.style.setProperty('--branch-rows', Math.max(3, Math.min(6, state.branches.length)));
   $('#branchCount').textContent = refs.length + ' / ' + state.branches.length + ' 个分支';
   $('#noBranch').hidden = refs.length > 0;
-  $('#results').replaceChildren(...refs.map(ref => {
+  results.replaceChildren(...refs.map(ref => {
     const item = document.createElement('button');
     item.className = 'branch-option';
     item.setAttribute('aria-current', String(ref === state.ref));
-    item.textContent = ref.replace(/^refs\/(heads|remotes)\//, '');
+    const name = document.createElement('span');
+    name.className = 'branch-name';
+    name.textContent = ref.replace(/^refs\/(heads|remotes)\//, '');
+    item.append(name);
     if (ref === state.current) {
       const current = document.createElement('span');
-      current.textContent = '当前';
+      current.textContent = '本机检出';
       item.append(current);
     }
     if (ref === state.ref) item.append(icon('check'));
@@ -286,7 +330,10 @@ $('#branch').onclick = () => {
   renderBranches();
   branchDialog.open();
 };
-$('#search').oninput = renderBranches;
+$('#search').oninput = () => {
+  renderBranches();
+  $('#results').parentElement.scrollTop = 0;
+};
 $('#search').onkeydown = event => {
   if (event.isComposing || !['ArrowDown', 'Enter'].includes(event.key)) return;
   const first = $('#results').firstElementChild;
@@ -308,18 +355,9 @@ function closeBuildMenu(restoreFocus = false) {
 }
 function positionBuildMenu() {
   if (buildMenu.hidden) return;
-  const anchor = moreBuild.getBoundingClientRect();
-  const height = document.documentElement.clientHeight;
-  if (anchor.bottom <= 0 || anchor.top >= height) { closeBuildMenu(); return; }
-  const inset = 8, gap = 4;
-  const below = height - anchor.bottom - gap - inset;
-  const above = anchor.top - gap - inset;
-  const placeAbove = below < buildMenu.scrollHeight + 2 && above > below;
-  buildMenu.style.maxHeight = Math.max(0, placeAbove ? above : below) + 'px';
-  const rightLimit = document.documentElement.clientWidth - inset - buildMenu.offsetWidth;
-  buildMenu.style.left = Math.max(inset, Math.min(anchor.right - buildMenu.offsetWidth, rightLimit)) + 'px';
-  buildMenu.style.top = (placeAbove ? anchor.top - gap - buildMenu.offsetHeight : anchor.bottom + gap) + 'px';
-  return placeAbove;
+  const opensAbove = placeAnchoredMenu(buildMenu, moreBuild, 'end');
+  if (opensAbove === null) closeBuildMenu();
+  return opensAbove;
 }
 function openBuildMenu(last = false) {
   if (moreBuild.matches(':disabled')) return;

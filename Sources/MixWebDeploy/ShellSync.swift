@@ -41,7 +41,7 @@ extension ShellPackModel {
     }
 
     func refreshLatestIfNeeded() {
-        guard source != nil, !otherTaskActive(), !showConfirmation, !showAdmin, !targets.isEmpty else { return }
+        guard source != nil, !otherTaskActive(), !showConfirmation, !showAdmin else { return }
         if let goal = requiredCatalogRefresh { refresh(goal) }
     }
 

@@ -20,7 +20,7 @@ internal sealed class ServerController
     private bool confirming;
     private bool stopping;
     private string[] branches = [];
-    private string branchListMessage = "快速刷新读取服务器已有记录；新建分支请点“同步远程”";
+    private string branchListMessage = "读取列表使用服务器已有记录。同步远端分支会先执行 Git fetch。";
     private readonly List<string> logs = [];
     private string state = "idle";
     private string stage = "connect";
@@ -276,7 +276,7 @@ internal sealed class ServerController
         var sameConnection = settings.HasSameConnection(next);
         var changed = !sameConnection || settings.Branch != next.Branch;
         store.Save(next); settings = next;
-        if (!sameConnection) { branches = []; branchListMessage = "连接已修改，请重新刷新分支"; }
+        if (!sameConnection) { branches = []; branchListMessage = "连接已修改，请重新读取分支列表"; }
         if (changed) { state = "idle"; action = null; summary = null; }
     }
 
@@ -308,7 +308,7 @@ internal sealed class ServerController
     private static Task<object> Result(object value) => Task.FromResult(value);
     private static string ActionTitle(string action) => action switch
     {
-        "test" => "检查连接", "branches" => "刷新分支", "syncBranches" => "同步远程", "deploy" => "切换并拉取", _ => "服务器操作"
+        "test" => "检查连接", "branches" => "读取分支列表", "syncBranches" => "同步远端分支", "deploy" => "切换并拉取", _ => "服务器操作"
     };
     private static string[] Stages(string? action) => action switch
     {

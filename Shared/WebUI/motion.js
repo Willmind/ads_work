@@ -15,9 +15,33 @@ export function entrance(element) {
   if (reduced.matches) return;
   element.animate([{ opacity: 0, transform: 'translateY(5px)' }, { opacity: 1, transform: 'translateY(0)' }], { duration: 180, easing });
 }
+export function placeAnchoredMenu(menu, anchor, align = 'start') {
+  const rect = anchor.getBoundingClientRect();
+  const { clientWidth, clientHeight } = document.documentElement;
+  const style = getComputedStyle(menu);
+  const inset = parseFloat(style.getPropertyValue('--group-gap'));
+  const gap = parseFloat(style.getPropertyValue('--tight-gap'));
+  const above = rect.top - inset - gap;
+  const below = clientHeight - rect.bottom - inset - gap;
+  if (!rect.width || rect.bottom <= 0 || rect.top >= clientHeight || Math.max(above, below) <= 0) return null;
+  const opensAbove = below < Math.min(248, menu.scrollHeight + 2) && above > below;
+  menu.style.maxHeight = Math.min(248, opensAbove ? above : below) + 'px';
+  const end = rect.right - menu.offsetWidth;
+  const limit = clientWidth - menu.offsetWidth - inset;
+  const left = align === 'end' ? (end < inset ? rect.left : end) : (rect.left > limit ? end : rect.left);
+  menu.style.left = Math.max(inset, Math.min(left, limit)) + 'px';
+  menu.style.top = (opensAbove ? rect.top - menu.offsetHeight - gap : rect.bottom + gap) + 'px';
+  return opensAbove;
+}
 // Keep the keyboard, outside click and focus behavior identical for all modal lists.
 export function setupDialog(dialog, trigger, initialFocus) {
   let closing;
+  let timer;
+  function clearClose() {
+    clearTimeout(timer);
+    closing?.cancel();
+    closing = undefined;
+  }
   function open() {
     if (dialog.open) return;
     dialog.showModal();
@@ -27,7 +51,8 @@ export function setupDialog(dialog, trigger, initialFocus) {
   function close() {
     if (!dialog.open || closing) return;
     const finish = () => {
-      closing = undefined;
+      clearClose();
+      if (!dialog.open) return;
       dialog.close();
       if (!trigger.matches(':disabled')) trigger.focus({ preventScroll: true });
     };
@@ -35,6 +60,7 @@ export function setupDialog(dialog, trigger, initialFocus) {
     closing = dialog.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY(5px)' }],
       { duration: 140, easing: 'ease-out' });
     closing.onfinish = finish;
+    timer = setTimeout(finish, 180);
   }
   dialog.querySelector('.dialog-close').addEventListener('click', close);
   dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
@@ -46,10 +72,7 @@ export function setupDialog(dialog, trigger, initialFocus) {
     const rect = dialog.getBoundingClientRect();
     if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close();
   });
-  dialog.addEventListener('close', () => {
-    closing?.cancel();
-    closing = undefined;
-  });
+  dialog.addEventListener('close', () => { if (!dialog.open) clearClose(); });
   return { open, close };
 }
 export function resizeCard(element, previousHeight) {
@@ -107,6 +130,12 @@ export function toast(message, tone = 'info') {
   showToast(el);
   toastTimer = setTimeout(() => dismiss(el), 4500);
 }
+export function updateProjectName(path = '') {
+  const name = document.getElementById('projectName');
+  const title = path.split(/[\\/]/).filter(Boolean).at(-1) || path || '尚未选择';
+  if (name.textContent !== title) name.textContent = title;
+  if (name.title !== path) name.title = path;
+}
 export function installDisclosures() {
   const setters = new Map();
   for (const details of document.querySelectorAll('details')) {
@@ -114,6 +143,7 @@ export function installDisclosures() {
     const content = summary.nextElementSibling;
     let heightAnimation;
     let fade;
+    let settleTimer;
     function reflect(expanded) {
       details.dataset.expanded = String(expanded);
       summary.setAttribute('aria-expanded', String(expanded));
@@ -126,6 +156,7 @@ export function installDisclosures() {
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden || !heightAnimation) return;
       const expanded = target();
+      clearTimeout(settleTimer);
       heightAnimation.cancel();
       heightAnimation = undefined;
       fade?.cancel();
@@ -135,6 +166,7 @@ export function installDisclosures() {
       if (expanded === target()) return;
       const startHeight = details.getBoundingClientRect().height;
       const startOpacity = details.open ? getComputedStyle(content).opacity : '0';
+      clearTimeout(settleTimer);
       heightAnimation?.cancel();
       heightAnimation = undefined;
       fade?.cancel();
@@ -154,11 +186,17 @@ export function installDisclosures() {
       ], timing);
       heightAnimation = current;
       fade = content.animate([{ opacity: startOpacity }, { opacity: expanded ? 1 : 0 }], timing);
-      current.onfinish = () => {
+      const settle = () => {
         if (heightAnimation !== current) return;
-        details.open = expanded;
+        clearTimeout(settleTimer);
         heightAnimation = undefined;
+        current.cancel();
+        fade?.cancel();
+        details.open = expanded;
       };
+      current.onfinish = settle;
+      // The view may stop drawing while JavaScript can still process input.
+      settleTimer = setTimeout(settle, timing.duration + 40);
     }
     reflect(details.open);
     details.addEventListener('toggle', () => {
@@ -194,12 +232,13 @@ export function createTabs(tabs) {
   return update;
 }
 export function moveListFocus(event) {
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+  if (event.isComposing || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
   const buttons = [...event.currentTarget.children].filter(button => !button.disabled && !button.hidden);
   if (!buttons.length) return;
   event.preventDefault();
   const index = buttons.indexOf(document.activeElement);
-  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
+  const next = event.key === 'Home' || (index < 0 && event.key === 'ArrowDown') ? 0 :
+    event.key === 'End' || index < 0 ? buttons.length - 1 :
     (index + (event.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length;
   buttons[next].focus();
 }
@@ -241,9 +280,8 @@ export function createSelectPicker(select) {
     if (restoreFocus && !trigger.matches(':disabled')) trigger.focus({ preventScroll: true });
     menu.inert = true;
     animation?.cancel();
-    if (reduced.matches) { menu.hidden = true; return; }
-    animation = menu.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 100, easing });
-    animation.onfinish = () => { menu.hidden = true; animation = undefined; };
+    animation = undefined;
+    menu.hidden = true;
   }
   function refresh() {
     const value = select.selectedOptions[0]?.textContent || name;
@@ -273,16 +311,9 @@ export function createSelectPicker(select) {
     if (opened && (trigger.disabled || !trigger.getClientRects().length)) close();
   }
   function positionMenu() {
-    const rect = trigger.getBoundingClientRect();
-    const width = document.documentElement.clientWidth;
-    const height = document.documentElement.clientHeight;
-    const spaceAbove = Math.max(0, rect.top - 12);
-    const spaceBelow = Math.max(0, height - rect.bottom - 12);
-    menu.style.width = Math.min(width - 16, Math.max(172, rect.width)) + 'px';
-    const above = spaceBelow < Math.min(248, menu.scrollHeight + 2) && spaceAbove > spaceBelow;
-    menu.style.maxHeight = Math.min(248, above ? spaceAbove : spaceBelow) + 'px';
-    menu.style.left = Math.max(8, Math.min(rect.left, width - menu.offsetWidth - 8)) + 'px';
-    menu.style.top = (above ? rect.top - menu.offsetHeight - 4 : rect.bottom + 4) + 'px';
+    menu.style.width = Math.max(172, Math.min(trigger.offsetWidth, 352)) + 'px';
+    const above = placeAnchoredMenu(menu, trigger);
+    if (above === null) close();
     return above;
   }
   function open(edge) {
@@ -293,7 +324,9 @@ export function createSelectPicker(select) {
     menu.inert = false;
     menu.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
-    animation = animateMenuOpen(menu, positionMenu());
+    const above = positionMenu();
+    if (above === null) return;
+    animation = animateMenuOpen(menu, above);
     const items = [...menu.querySelectorAll('button:enabled')];
     const current = items.find(item => item.dataset.value === select.value);
     const target = edge === 'last' ? items.at(-1) : edge === 'first' ? items[0] : current || items[0];
@@ -342,12 +375,10 @@ export function createSelectPicker(select) {
   document.addEventListener('toggle', event => {
     if (!event.target.open && event.target.contains(trigger)) close();
   }, true);
-  window.addEventListener('resize', () => close());
+  window.addEventListener('resize', () => { if (opened) positionMenu(); });
   window.addEventListener('scroll', event => {
     if (!opened || menu.contains(event.target)) return;
-    const rect = trigger.getBoundingClientRect();
-    if (rect.bottom <= 0 || rect.top >= document.documentElement.clientHeight) close();
-    else positionMenu();
+    positionMenu();
   }, true);
   refresh();
   return { refresh };

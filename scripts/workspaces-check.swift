@@ -5,6 +5,7 @@ import WebKit
 @MainActor
 private final class Navigation: ObservableObject {
     @Published var tab = Workspace.js
+    @Published var testSettings = false
 }
 
 @MainActor
@@ -16,6 +17,9 @@ private struct TestWindow: View {
 
     var body: some View {
         ContentView(model: server, localBuild: local, shell: shell, workspace: $tabs.tab)
+            .sheet(isPresented: $tabs.testSettings) {
+                WorkspaceSettingsView(server: server, local: local, shell: shell)
+            }
     }
 }
 
@@ -38,12 +42,43 @@ struct WorkspacesCheck {
         return nil
     }
 
+    @MainActor private static func clickSheetAction(in window: NSWindow, top: CGFloat) throws {
+        guard let sheet = window.attachedSheet else { throw LocalBuildError.message("弹窗未打开") }
+        // Both primary sheet actions are in the last column of the shared header.
+        let location = NSPoint(x: sheet.frame.width - WorkspaceLayout.sheetInset - 20, y: sheet.frame.height - top)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) else {
+                throw LocalBuildError.message("无法生成鼠标事件")
+            }
+            sheet.sendEvent(event)
+        }
+    }
+
     @MainActor private static func wait(_ description: String, until ready: @MainActor () async throws -> Bool) async throws {
         for _ in 0..<180 {
             if try await ready() { return }
             try await Task.sleep(nanoseconds: 80_000_000)
         }
         throw LocalBuildError.message(description)
+    }
+
+    @MainActor private static func saveSheet(_ name: String, in window: NSWindow) throws {
+        guard let view = window.attachedSheet?.contentView else { throw LocalBuildError.message("找不到\(name)窗口") }
+        view.layoutSubtreeIfNeeded()
+        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            throw LocalBuildError.message("无法读取\(name)截图")
+        }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        guard let png = bitmap.representation(using: .png, properties: [:]) else {
+            throw LocalBuildError.message("无法生成\(name)截图")
+        }
+        if CommandLine.arguments.count > 1 {
+            let output = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+            try png.write(to: output.appendingPathComponent(name + ".png"))
+        }
     }
 
     @MainActor static func main() throws {
@@ -159,6 +194,39 @@ struct WorkspacesCheck {
                 try await wait("确认后应只拉取原目标分支") {
                     model.displayedAction == .pullCurrent && model.recentDeployments.first?.branch == "release/mock"
                 }
+                try await wait("拉取确认框没有收起") { window.attachedSheet == nil }
+                window.setContentSize(NSSize(width: 960, height: 660))
+                tabs.testSettings = true
+                try await wait("工作区设置没有打开") { window.attachedSheet != nil }
+                try saveSheet("workspace-settings", in: window)
+                try clickSheetAction(in: window, top: 32)
+                try await wait("关闭工作区设置失败") { !tabs.testSettings && window.attachedSheet == nil }
+
+                tabs.tab = .packaging
+                shell.showConfirmation = true
+                try await wait("正式包公证确认没有打开") {
+                    button("打正式包并公证", in: window.attachedSheet?.contentView) != nil
+                }
+                try saveSheet("notarization-confirmation", in: window)
+                button("取消", in: window.attachedSheet?.contentView)?.performClick(nil)
+                try await wait("取消公证没有收起确认框") {
+                    !shell.showConfirmation && !shell.busy && window.attachedSheet == nil
+                }
+                let configuration = WKWebViewConfiguration()
+                configuration.websiteDataStore = .nonPersistent()
+                let admin = AdminSyncSession(configuration: configuration) { view, _ in
+                    view.loadHTMLString("<html lang='zh-CN'><meta charset='utf-8'><p>内核管理测试页面</p></html>", baseURL: nil)
+                }
+                shell.admin = admin
+                admin.open(.kernel)
+                shell.showAdmin = true
+                try await wait("后台预览没有打开") {
+                    window.attachedSheet != nil && !admin.browser.isLoading
+                }
+                try saveSheet("admin-preview", in: window)
+                try clickSheetAction(in: window, top: 36)
+                try await wait("关闭后台预览失败") { !shell.showAdmin && window.attachedSheet == nil }
+                print("原生表单和弹窗验证通过：工作区设置、公证确认取消、后台预览。")
                 print("整窗验证通过：历史 JS 交接、草稿保留、任务互斥、只读状态、结果和等待提示，以及同分支的原生确认和拉取。")
                 defaults.removePersistentDomain(forName: suite)
                 try? FileManager.default.removeItem(at: temp)

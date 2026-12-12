@@ -46,9 +46,9 @@ struct RemoteWebCheck {
             var checks = 0; var failures: [String] = []
             func check(_ value: Bool, _ message: String) throws { guard value else { throw LocalBuildError.message(message) }; checks += 1 }
             @MainActor func js(_ source: String) async throws -> Any? { try await view.evaluateJavaScript(source) }
-            @MainActor func wait(_ condition: @MainActor () async throws -> Bool) async throws {
+            @MainActor func wait(line: UInt = #line, _ condition: @MainActor () async throws -> Bool) async throws {
                 for _ in 0..<200 { if try await condition() { return }; try await Task.sleep(nanoseconds: 75_000_000) }
-                throw LocalBuildError.message("等待超时，脚本错误：\(debug.errors)")
+                throw LocalBuildError.message("第 \(line) 行等待超时，脚本错误：\(debug.errors)")
             }
             @MainActor func checkAlignment(width: Int) async throws {
                 window.setContentSize(NSSize(width: width, height: 980))
@@ -115,7 +115,7 @@ struct RemoteWebCheck {
                 _ = try await js("document.querySelector('#connectionDisclosure>summary').click()")
                 try check((try await js("document.querySelector('#connectionDisclosure').open")) as? Bool == true, "连接设置展开")
                 try await Task.sleep(nanoseconds: 250_000_000)
-                try check((try await js("document.querySelector('.connection-edit').textContent")) as? String == "收起设置", "连接展开标签与动画状态一致")
+                try check((try await js("document.querySelector('#connectionDisclosure summary').getAttribute('aria-expanded')")) as? String == "true", "连接折叠状态与动画一致")
                 _ = try await js("document.querySelector('#port').value='2222';document.querySelector('#port').dispatchEvent(new Event('input'))")
                 try await wait { model.settings.port == "2222" }
                 try check(AppModel(defaults: defaults).settings.port == "2222", "网页输入即时沿用原偏好键持久化")
@@ -183,7 +183,7 @@ struct RemoteWebCheck {
                 _ = try await js("document.querySelector('[data-action=syncBranches]').click()")
                 try await wait { model.isRunning }
                 try await wait { !model.isRunning }
-                try check(model.state == .success("同步远程完成"), "同步分支继续调用原核心，仅模拟传输")
+                try check(model.state == .success("同步远端分支完成"), "同步分支继续调用原核心，仅模拟传输")
                 try await wait { (try await js("!document.querySelector('[data-action=test]').disabled")) as? Bool == true }
                 _ = try await js("document.querySelector('[data-action=test]').click()")
                 try await wait { model.isRunning }

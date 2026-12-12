@@ -164,7 +164,7 @@ enum SelfCheck {
         let quick = makeModel("quick")
         quick.run(.branches)
         await wait(quick)
-        check(quick.state == .success("刷新分支完成"), "快速刷新成功（模拟服务器拒绝任何 fetch）", failures: &failures)
+        check(quick.state == .success("读取分支列表完成"), "读取已有分支列表（模拟服务器拒绝任何 fetch）", failures: &failures)
         check(quick.branches == ["feature/login", "main", "origin/nested"], "完整保留嵌套分支名且排除 HEAD 和其他远端", failures: &failures)
         check(!quick.logText.contains("同步远程…"), "快速刷新不执行同步阶段", failures: &failures)
         check(!quick.logText.contains("mock-private-banner") && !quick.logText.contains("mock-user@target"), "SSH 横幅与 Shell 提示符不会进入日志", failures: &failures)

@@ -1,5 +1,90 @@
 import SwiftUI
 
+enum WorkspaceLayout {
+    static let pageWidth: CGFloat = 1120
+    static let sheetInset: CGFloat = 24
+    static let sectionGap: CGFloat = 16
+    static let pageInset = sheetInset + sectionGap
+    static let fieldGap: CGFloat = 12
+    static let groupGap: CGFloat = 8
+    static let tightGap: CGFloat = 4
+    static let labelWidth: CGFloat = 72
+    static let controlHeight: CGFloat = 32
+    static let controlInset: CGFloat = 10
+    static let cornerRadius: CGFloat = 8
+}
+
+enum WorkspacePalette {
+    static let graphite = Color(white: 0.16)
+    static let canvas = Color(white: 0.96)
+
+    static func focus(in scheme: ColorScheme) -> Color {
+        Color(white: scheme == .dark ? 0.72 : 0.4)
+    }
+}
+
+struct WorkspaceFieldSurface: ViewModifier {
+    var focused = false
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: WorkspaceLayout.cornerRadius)
+        content
+            .font(.system(size: 13))
+            .padding(.horizontal, WorkspaceLayout.controlInset)
+            .frame(height: WorkspaceLayout.controlHeight)
+            .background(Color(nsColor: .controlBackgroundColor), in: shape)
+            .overlay { shape.strokeBorder(focused ? WorkspacePalette.focus(in: scheme) : .primary.opacity(0.14)) }
+    }
+}
+
+struct WorkspaceTextField: View {
+    let title: String
+    @Binding var text: String
+    @FocusState private var focused: Bool
+
+    init(_ title: String, text: Binding<String>) {
+        self.title = title
+        _text = text
+    }
+
+    var body: some View {
+        TextField(title, text: $text)
+            .textFieldStyle(.plain)
+            .focused($focused)
+            .modifier(WorkspaceFieldSurface(focused: focused))
+    }
+}
+
+struct WorkspaceSheetHeader<Actions: View>: View {
+    let title: String
+    var detail: String?
+    @ViewBuilder let actions: () -> Actions
+    @Environment(\.colorScheme) private var scheme
+
+    init(_ title: String, detail: String? = nil, @ViewBuilder actions: @escaping () -> Actions) {
+        self.title = title
+        self.detail = detail
+        self.actions = actions
+    }
+
+    var body: some View {
+        HStack(spacing: WorkspaceLayout.fieldGap) {
+            VStack(alignment: .leading, spacing: WorkspaceLayout.tightGap) {
+                Text(title).font(.system(size: 19, weight: .semibold))
+                if let detail {
+                    Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(3)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: WorkspaceLayout.groupGap, content: actions)
+        }
+        .padding(.horizontal, WorkspaceLayout.sheetInset)
+        .padding(.vertical, WorkspaceLayout.sectionGap)
+        .background(scheme == .dark ? Color(nsColor: .controlBackgroundColor) : WorkspacePalette.canvas)
+    }
+}
+
 /// Native sheets and the task bar use the same bundled Lucide paths as the web views.
 struct WorkspaceIcon: View {
     let name: String
@@ -66,11 +151,16 @@ struct WorkspaceButtonStyle: ButtonStyle {
         switch kind {
         case .normal:
             foreground = .primary
-            fill = pressed ? .primary.opacity(0.09) : hover ? .primary.opacity(0.05) : surface
+            fill = pressed ? WorkspacePalette.focus(in: scheme).opacity(0.16) :
+                hover ? WorkspacePalette.focus(in: scheme).opacity(0.08) : surface
             stroke = .primary.opacity(hover ? 0.27 : 0.13)
         case .primary:
             foreground = dark ? .black : .white
-            fill = Color.primary.opacity(pressed ? 1 : hover ? 0.78 : 0.88)
+            if dark {
+                fill = Color(white: pressed ? 0.74 : hover ? 0.82 : 0.9)
+            } else {
+                fill = pressed ? Color(white: 0.12) : hover ? Color(white: 0.25) : WorkspacePalette.graphite
+            }
             stroke = .clear
         case .danger:
             foreground = pressed ? .white : red
@@ -78,9 +168,11 @@ struct WorkspaceButtonStyle: ButtonStyle {
                 hover ? (dark ? red.opacity(0.14) : Color(red: 1, green: 0.945, blue: 0.937)) : surface
             stroke = pressed ? fill : red
         }
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: WorkspaceLayout.cornerRadius)
         return configuration.label
-            .lineLimit(1).padding(.horizontal, compact ? 8 : 12).frame(height: compact ? 26 : 32)
+            .fontWeight(kind == .primary ? .semibold : .regular)
+            .lineLimit(1).padding(.horizontal, compact ? WorkspaceLayout.groupGap : WorkspaceLayout.fieldGap)
+            .frame(height: compact ? 26 : WorkspaceLayout.controlHeight)
             .foregroundStyle(foreground)
             .background(fill, in: shape)
             .overlay { shape.strokeBorder(stroke) }

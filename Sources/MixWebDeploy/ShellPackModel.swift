@@ -78,13 +78,24 @@ struct ShellHistory: Codable, Identifiable {
     let date: Date
 }
 
+enum ShellArchitecture: String {
+    case arm64, intel, both
+
+    var targets: [String] {
+        switch self {
+        case .arm64: return ["arm64"]
+        case .intel: return ["mac"]
+        case .both: return ["arm64", "mac"]
+        }
+    }
+}
+
 @MainActor
 final class ShellPackModel: ObservableObject {
     @Published var form = ShellTask()
     @Published var source: ShellSource?
     @Published private(set) var localJSVersion = ""
-    @Published var arm = true
-    @Published var intel = true
+    @Published var architecture = ShellArchitecture.both
     @Published var busy = false
     enum Outcome: String { case idle, success, cancelled }
     @Published var outcome = Outcome.idle
@@ -137,7 +148,7 @@ final class ShellPackModel: ObservableObject {
            let catalog = try? JSONDecoder().decode(ShellCatalog.self, from: data) { form.catalog = catalog }
     }
 
-    var targets: [String] { (arm ? ["arm64"] : []) + (intel ? ["mac"] : []) }
+    var targets: [String] { architecture.targets }
     var selectedKernel: String {
         switch form.kernelMode {
         case "current": return source?.kernel ?? ""
@@ -151,7 +162,7 @@ final class ShellPackModel: ObservableObject {
         return source?.key ?? ""
     }
     var requiresSelection: Bool {
-        targets.isEmpty || source == nil || form.version.isEmpty || locked || otherTaskActive()
+        source == nil || form.version.isEmpty || locked || otherTaskActive()
     }
 
     func selectProject() {

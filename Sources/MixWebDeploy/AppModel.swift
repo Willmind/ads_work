@@ -14,7 +14,7 @@ final class AppModel: ObservableObject {
             guard settings != oldValue else { return }
             if !settings.hasSameConnection(as: oldValue) {
                 branches = []
-                branchListMessage = "连接已修改，请重新刷新分支"
+                branchListMessage = "连接已修改，请重新读取分支列表"
             }
             if !isRunning {
                 state = .idle
@@ -27,7 +27,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var state: RunState = .idle
     @Published private(set) var logText = ""
     @Published private(set) var branches: [String] = []
-    @Published private(set) var branchListMessage = "快速刷新读取服务器已有记录；新建分支请点“同步远程”"
+    @Published private(set) var branchListMessage = "读取列表使用服务器已有记录。同步远端分支会先执行 Git fetch。"
     @Published private(set) var displayedAction: RemoteAction?
     @Published private(set) var currentStage: RunStage?
     @Published private(set) var resultSummary: String?

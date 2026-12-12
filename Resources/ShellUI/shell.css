@@ -1,13 +1,12 @@
-fieldset { min-width: 0; margin: 0; }
-.field-pair { display: grid; grid-template-columns: minmax(0, 3fr) minmax(296px, 2fr); gap: var(--field-gap) 24px; }
+fieldset { min-width: 0; margin: 0; border: 0; }
+.project-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--field-gap); }
+.field-pair { display: grid; grid-template-columns: minmax(0, 3fr) minmax(296px, 2fr); gap: var(--field-gap) var(--overlay-inset); }
 .shell-field, .resource-line { display: grid; grid-template-columns: var(--label-width) minmax(0, 1fr); align-items: center; gap: var(--field-gap); min-width: 0; }
 .field-controls { display: flex; align-items: center; gap: var(--group-gap); min-width: 0; }
 .field-controls > button, .field-controls > select { flex-shrink: 0; }
 .field-controls > input, .field-controls > #branch { flex: 1; min-width: 0; }
 .shell-field .segmented { justify-self: start; max-width: 100%; }
 .option-controls { flex-wrap: wrap; }
-.check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
-.check input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
 #key { flex: 0 1 144px; width: 144px; }
 #jsRecordsPicker { flex: 0 1 auto; max-width: min(38%, 260px); }
 #kernelPicker { flex: 0 1 auto; min-width: 112px; max-width: 100%; }
@@ -15,93 +14,126 @@ fieldset { min-width: 0; margin: 0; }
 #phase::before { margin-right: 6px; }
 #phase { display: block; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
 .summary, .access { font-size: var(--meta-size); color: var(--secondary); }
-.summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
+.summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--tight-gap) var(--field-gap); min-width: 0; }
 .summary > * { max-width: 100%; overflow-wrap: anywhere; }
 .summary strong { font-weight: 600; color: var(--text); }
 .summary[data-pending=true] strong { font-weight: 500; color: var(--secondary); }
-.access { display: flex; gap: var(--group-gap); }
+.access { display: flex; gap: var(--field-gap); }
 #runStatus, #syncStatus { color: var(--tone-fg); }
 #runStatus { display: block; overflow-wrap: anywhere; }
-#history { width: min(660px, calc(100% - 32px)); }
-.history-entry { display: flex; align-items: center; gap: var(--card-inset); padding: var(--field-gap) 0; border-top: 1px solid var(--line); }
+#history { --dialog-width: 660px; }
+#historyTitle:focus { outline: none; }
+.history-entry { display: flex; align-items: center; gap: var(--field-gap); padding: var(--field-gap) 0; border-top: 1px solid var(--line); }
 .history-entry > div { flex: 1; overflow-wrap: anywhere; }
-.history-entry .helper { margin: 4px 0 0; }
+.history-entry .helper { margin: var(--tight-gap) 0 0; }
 .history-entry button { flex-shrink: 0; }
 #records { min-height: 0; overflow: auto; }
 #branch span { flex: 1; }
 .resource-fields { padding: 0; border: 0; }
 #syncInfo { flex: 1 1 240px; min-width: 0; }
 #syncTime { margin: 0; }
-.notify-check { display: inline-flex; align-items: center; gap: 6px; color: var(--secondary); font-size: 12px; cursor: pointer; }
-.notify-check input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
-.sync-label { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 12px; }
-.sync-stage { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; min-width: 0; }
+.notify-switch {
+  position: relative; display: inline-flex; align-items: center; gap: var(--group-gap);
+  min-height: var(--control-height); margin-inline-end: auto;
+  color: var(--secondary); font-size: var(--meta-size); cursor: pointer;
+}
+.notify-switch input { position: absolute; inset-inline-end: 0; width: 34px; height: 20px; margin: 0; opacity: 0; cursor: inherit; }
+.notify-switch:has(input:disabled) { opacity: .55; cursor: default; }
+.switch-track {
+  display: inline-flex; align-items: center; width: 34px; height: 20px; padding: 2px;
+  border: 1px solid var(--control-line); border-radius: 999px;
+  background: var(--table-header); transition: background-color .14s, border-color .14s;
+}
+.switch-track::before {
+  content: ''; box-sizing: border-box; width: 14px; height: 14px; border: 1px solid var(--control-line); border-radius: 50%;
+  background: var(--surface); transition: transform .14s var(--ease);
+}
+.notify-switch:hover input:enabled + .switch-track { border-color: var(--focus); }
+.notify-switch input:focus-visible + .switch-track { outline: 2px solid var(--focus); outline-offset: 2px; }
+.notify-switch input:checked + .switch-track { background: var(--accent); border-color: var(--accent); }
+.notify-switch input:checked + .switch-track::before { transform: translateX(14px); }
+.sync-label { display: flex; align-items: baseline; justify-content: space-between; gap: var(--field-gap); font-size: 12px; }
+.sync-stage { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--tight-gap) var(--group-gap); min-width: 0; }
 #syncLead { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 #syncLead::before {
   content: ''; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%;
-  border: 1.5px solid #bfd8f5; border-top-color: var(--active); animation: spin .85s linear infinite;
+  border: 1.5px solid var(--control-line); border-top-color: var(--active); animation: spin .85s linear infinite;
 }
 #syncCount { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--secondary); }
-#syncProgress { display: block; appearance: none; width: 100%; height: 5px; margin-top: 7px; border: 0; }
+#syncProgress { display: block; appearance: none; width: 100%; height: 5px; margin-top: var(--group-gap); border: 0; }
 #syncProgress::-webkit-progress-bar { background: var(--selected); border-radius: 4px; }
 #syncProgress::-webkit-progress-value { background: var(--active); border-radius: 4px; }
 #syncStatus[data-tone=warning] progress::-webkit-progress-value { background: #d59128; }
 .sync-row [data-action=showAdmin] { color: var(--secondary); }
 .sync-row:has(#syncStatus[data-tone=warning]) [data-action=showAdmin] { color: var(--accent); }
-.resource-overview { display: grid; gap: var(--group-gap); }
+.resource-fields { margin-block-start: var(--group-gap); gap: var(--group-gap); }
+.resource-toggle[aria-expanded=true] + .resource-fields { margin-block-start: var(--field-gap); gap: var(--field-gap); }
+.resource-toggle { padding-inline: var(--control-inset); color: var(--secondary); font-size: var(--meta-size); }
+.resource-chevron { width: 14px; height: 14px; transition: transform .18s var(--ease); }
+.resource-toggle[aria-expanded=true] .resource-chevron { transform: rotate(90deg); }
+.resource-value { display: grid; align-items: center; gap: var(--group-gap) var(--field-gap); min-width: 0; }
+.resource-value > .segmented { justify-self: start; }
+.resource-value > .field-controls { flex-wrap: wrap; }
 .resource-line { align-items: center; min-height: 24px; }
 #keySummary { font: 12px ui-monospace, monospace; }
-.target-card:not(.build-card) > .settings-disclosure { margin-top: var(--field-gap); }
-.notify-check { margin-inline-end: auto; }
+#kernelScopeHint { margin: 0; }
+#jsHistoryHint { grid-column: 2; margin: 0; }
 .build-card { --choice-width: 240px; }
 .architecture-options, .signing-options .segmented { width: min(100%, var(--choice-width)); }
-.architecture-options { display: grid; grid-template-columns: 1fr 1fr; }
-.architecture-options .check {
-  justify-content: center; height: var(--control-height); border-radius: var(--control-radius);
-  border: 1px solid var(--line); gap: 8px; transition: background-color .16s, border-color .16s;
-}
-.architecture-options .check:has(:checked) { border-color: var(--control-line); background: var(--surface-hover); color: var(--text); }
-.architecture-options .check:has(:enabled):hover { border-color: var(--focus); }
-.architecture-options .check:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-.architecture-options .check:has(:disabled) { opacity: .55; cursor: default; }
+.architecture-options button { flex: 1; padding-inline: 6px; }
 .signing-field {
   grid-template-columns: var(--label-width) minmax(0, 1fr) auto;
   align-items: start;
 }
 #signingLabel { line-height: var(--control-height); }
-.signing-options { display: flex; align-items: center; flex-wrap: wrap; gap: 6px var(--field-gap); min-width: 0; }
+.signing-options { display: flex; align-items: center; flex-wrap: wrap; gap: var(--group-gap) var(--field-gap); min-width: 0; }
 .signing-options .segmented { flex: none; }
 .signing-options .segmented button { flex: 1; padding-inline: 6px; }
 #signHint { flex: 1 1 20em; margin: 0; }
-#moreBuild .icon { width: 14px; height: 14px; }
-#buildMenu {
-  position: fixed; z-index: 10; width: max-content; min-width: 144px; max-width: calc(100% - 16px);
-  overflow: auto;
+.build-preparation { margin: 0 0 0 var(--field-offset); }
+.build-output {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--group-gap) var(--field-gap);
+  padding-block: var(--field-gap);
 }
+.build-output-caption { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--tight-gap) var(--group-gap); min-width: 0; }
+.build-output-caption strong { font-weight: 550; overflow-wrap: anywhere; }
+.build-output button { margin-inline-start: auto; }
+#moreBuild .icon { width: 14px; height: 14px; }
+#buildMenu { width: max-content; min-width: 144px; }
 #buildMenu button {
   display: flex; width: 100%; justify-content: flex-start; border: 0; box-shadow: none;
-  background: transparent; text-align: start; font-size: 12px;
+  height: auto; align-items: flex-start; gap: var(--group-gap); padding: 6px var(--control-inset);
+  background: transparent; text-align: start; font-size: 12px; white-space: normal;
 }
-#buildMenu button:hover, #buildMenu button:focus-visible { outline: 0; color: var(--accent); background: var(--surface-hover); }
+#buildMenu button .icon { margin-top: 2px; }
+#buildMenu button small { display: block; font-size: 11px; line-height: 16px; color: var(--muted); }
+#buildMenu button:hover, #buildMenu button:focus-visible { color: var(--accent); background: var(--surface-hover); }
+#buildMenu button:focus-visible { outline-offset: -2px; }
+@media (min-width: 900px) {
+  .resources-card:has(.resource-toggle[aria-expanded=true]) .resource-value {
+    grid-template-columns: minmax(0, 344px) minmax(0, 1fr);
+  }
+}
 @media (max-width: 740px) {
   .field-pair, .shell-field, .resource-line { grid-template-columns: minmax(0, 1fr); }
-  .shell-field { gap: 8px; }
+  .shell-field { gap: var(--group-gap); }
   .signing-field { grid-template-columns: minmax(0, 1fr) auto; }
   #signingLabel { grid-column: 1 / -1; line-height: inherit; }
-  .resource-line { gap: 2px; }
-  .summary { gap: 4px 8px; }
-  .access { gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
-  .segmented button { padding-inline: 8px; }
+  .resource-line { gap: var(--tight-gap); }
+  .resource-toggle[aria-expanded=true] + .resource-fields .resource-line { gap: var(--group-gap); }
+  .summary { gap: var(--tight-gap) var(--group-gap); }
+  .access { gap: var(--tight-gap); flex-wrap: wrap; justify-content: flex-end; }
+  .segmented button { padding-inline: var(--group-gap); }
   .target-card .field-controls .text-button { margin-inline-start: 0; }
+  #jsHistoryHint { grid-column: 1; }
 }
 @media (max-width: 560px) {
   .signing-field { grid-template-columns: minmax(0, 1fr); }
-  .signing-field .button-group { margin-top: 4px; }
+  .signing-field .button-group { margin-block-start: var(--tight-gap); }
 }
 @media (max-width: 480px) {
   #localRow .field-controls { flex-wrap: wrap; }
   #localRow input { flex-basis: 100%; }
   #jsRecordsPicker { max-width: none; flex: 1; min-width: 0; }
   #key { flex-grow: 1; }
-  .extra { flex-basis: 100%; }
 }

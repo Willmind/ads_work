@@ -92,9 +92,9 @@ struct MacWebCheck {
                 guard condition else { throw LocalBuildError.message(message) }; checks += 1
             }
             @MainActor func js(_ script: String) async throws -> Any? { try await view.evaluateJavaScript(script) }
-            @MainActor func wait(_ condition: @MainActor () async throws -> Bool) async throws {
+            @MainActor func wait(line: UInt = #line, _ condition: @MainActor () async throws -> Bool) async throws {
                 for _ in 0..<150 { if try await condition() { return }; try await Task.sleep(nanoseconds: 100_000_000) }
-                throw LocalBuildError.message("等待页面或本地操作超时：\(debug.errors)")
+                throw LocalBuildError.message("第 \(line) 行等待页面或本地操作超时：\(debug.errors)")
             }
             @MainActor func checkProjectFold(width: Int) async throws {
                 let coordinates = """
@@ -138,7 +138,19 @@ struct MacWebCheck {
                             return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === input;
                         })()
                         """
-                    try await wait { (try await js(pathHit)) as? Bool == open }
+                    do {
+                        try await wait { (try await js(pathHit)) as? Bool == open }
+                    } catch {
+                        let geometry = try await js("""
+                            (() => {
+                                const input = document.querySelector('#projectPath'), rect = input.getBoundingClientRect();
+                                const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+                                return JSON.stringify({width:innerWidth, height:innerHeight, scrollY, rect, hit:hit?.outerHTML?.slice(0,150),
+                                    active:document.activeElement?.id, animations:input.closest('details').getAnimations().map(a=>a.playState)});
+                            })()
+                            """)
+                        throw LocalBuildError.message("项目目录路径点击区域 \(width)px，第 \(index + 1) 次，展开=\(open)：\(geometry ?? "")")
+                    }
                     try check((try await js("document.querySelector('#projectPath').value")) as? String == project.path,
                               "切换后保留项目路径 \(width)")
                     let after = try await js(coordinates) as? [Double] ?? []
@@ -188,12 +200,12 @@ struct MacWebCheck {
                 try await toggle(true)
                 try await aligned(summaries, "height", "同级折叠栏标题等高")
                 try check(try await edges(summaries, "height") == closed, "展开后折叠栏标题保持原高度（\(width)px）")
-                try await aligned([".segmented", "#buildSourcePicker", "#projectPath", "#newNote", "#libraryPath", "#buildSourceHint"], "left",
+                try await aligned([".segmented", "#buildSourcePicker", "#projectFold .disclosure-inline", "#projectPath", "#newNote", "#libraryPath", "#buildSourceHint"], "left",
                                   "来源、展开的路径、安装位置与备注使用同一输入列")
-                try await aligned([".search-field", "#editVersion", "#backupPicker", "#buildDirectoryPath", "#log"], "left",
+                try await aligned([".search-field", ".selection-version", "#backupPicker", "#buildDirectoryPath", "#log"], "left",
                                   "搜索、历史、备份、文件列表及日志使用同一内边距")
                 try await aligned(["#newNote", "#addPrimary", "button[aria-label='刷新历史']", "[data-action='install']",
-                                   "#clearBuild", "[data-action='restoreLatest']", "#logDisclosure [data-action='copyLog']",
+                                   "#clearBuild", "[data-action='restore']", "#logDisclosure [data-action='copyLog']",
                                    "#installFold [data-action='saveSettings']"], "right",
                                   "安装表单、搜索栏与操作按钮共享右边线")
                 for edge in ["left", "right"] {
@@ -214,7 +226,7 @@ struct MacWebCheck {
                 try await aligned([".segmented", "#downloadUrl", "#downloadMd5", "#newNote", "#libraryPath"], "left",
                                   "链接下载的两个输入框延续同一输入列")
                 _ = try await js("document.querySelector('#tab-file').click()")
-                try await aligned([".segmented", "#panel-file > div", "#newNote"], "left", "导入说明与备注对齐")
+                try await aligned([".segmented", "#panel-file .helper", "#newNote"], "left", "导入说明与备注对齐")
                 _ = try await js("document.querySelector('#tab-build').click()")
                 try await toggle(false)
                 try check(try await edges(summaries, "height") == closed, "再次收起恢复所有折叠栏高度（\(width)px）")
@@ -224,24 +236,23 @@ struct MacWebCheck {
                 let prior = counter.count
                 let during = try await js("""
                     (() => {
-                        const badge = document.querySelector('#adsPowerStatus');
                         const refresh = document.querySelector('#refreshWorkspaceStatus');
                         const feedback = document.querySelector('#workspaceStatusFeedback');
                         document.querySelector('\(selector)').click();
-                        badge.click(); refresh.click();
-                        return [badge, refresh].every(b => b.disabled && b.getAttribute('aria-busy') === 'true') &&
+                        refresh.click();
+                        return refresh.disabled && refresh.getAttribute('aria-busy') === 'true' &&
                             feedback.dataset.state === 'loading' && feedback.getClientRects().length > 0 &&
                             feedback.textContent.trim().length > 0 && feedback.getAttribute('role') === 'status';
                     })()
                     """) as? Bool
-                try check(during == true, "点击 \(selector) 时两个入口立即反馈检测中")
+                try check(during == true, "点击 \(selector) 时立即反馈检测中")
                 let status = "document.querySelector('#workspaceStatusFeedback')"
                 try await wait { (try await js("\(status).dataset.state !== 'loading' && !document.querySelector('#refreshWorkspaceStatus').disabled")) as? Bool == true }
                 let observed = try await js("\(status).dataset.state") as? String
                 let text = try await js("\(status).textContent") as? String ?? ""
                 try check(observed == outcome && !text.isEmpty, "\(selector) 预期 \(outcome)，收到 \(observed ?? "空")，\(text)")
-                try check((try await js("!document.querySelector('#adsPowerStatus').disabled && !document.querySelector('#refreshWorkspaceStatus').disabled")) as? Bool == true &&
-                          counter.count == prior + 1, "重复点击只发送一次检测，完成后两个入口可重试")
+                try check((try await js("!document.querySelector('#refreshWorkspaceStatus').disabled")) as? Bool == true &&
+                          counter.count == prior + 1, "重复点击只发送一次检测，完成后可重试")
                 return text
             }
             do {
@@ -253,9 +264,9 @@ struct MacWebCheck {
                 let cleanHint = "将从 feature/source-hint · \(commit) 打包。"
                 try await wait { (try await js(hint)) as? String == cleanHint }
                 try check((try await js("document.querySelector('#localBranch').textContent.includes('工作区干净')")) as? Bool == true, "干净仓库显示同一分支和提交")
-                try check((try await js("document.querySelector('#adsPowerStatus').matches('button') && document.querySelector('#adsPowerStatus').getClientRects().length > 0")) as? Bool == true,
-                          "AdsPower 状态徽标是可操作按钮")
-                let unchanged = try await clickStatus("#adsPowerStatus", expect: "unchanged")
+                try check((try await js("document.querySelector('#adsPowerStatus').getAttribute('role') === 'status' && document.querySelector('#adsPowerStatus').getClientRects().length > 0")) as? Bool == true,
+                          "AdsPower 状态可读，刷新由独立按钮执行")
+                let unchanged = try await clickStatus("#refreshWorkspaceStatus", expect: "unchanged")
                 try check(unchanged.contains("无变化"), "状态相同也显示明确结果")
                 _ = try git(["checkout", "-qb", "feature/manual-refresh"])
                 try "/* AdsPower v2.8.9.2 */\nmodule.exports=2;".write(to: target, atomically: true, encoding: .utf8)
@@ -268,7 +279,7 @@ struct MacWebCheck {
                 try FileManager.default.moveItem(at: root.appendingPathComponent("parked-git"), to: project.appendingPathComponent(".git"))
                 _ = try git(["checkout", "-q", "feature/source-hint"])
                 try originalJS.write(to: target, atomically: true, encoding: .utf8)
-                _ = try await clickStatus("#adsPowerStatus", expect: "updated")
+                _ = try await clickStatus("#refreshWorkspaceStatus", expect: "updated")
                 try check((try await js(hint)) as? String == cleanHint && model.installedVersion == "v2.8.9.1",
                           "修复本地文件后可直接重新检测，无需重新打开页面")
                 let changedFile = project.appendingPathComponent("new.js")
@@ -334,7 +345,7 @@ struct MacWebCheck {
                     try check((try await js("document.querySelector('#buildLatest').hidden")) as? Bool == (mode != "build"), "仅在本地打包显示主分支按钮")
                     try check((try await js("document.querySelector('#buildSourceHint').hidden")) as? Bool == (mode != "build"), "仅在本地打包显示打包来源")
                 }
-                _ = try await js("document.querySelector('#tab-build').click();document.querySelector('#editNote').value='Mac 网页消息桥接验证';document.querySelector('[data-action=updateMetadata]').click()")
+                _ = try await js("document.querySelector('#tab-build').click();document.querySelector('#editMetadata').click();document.querySelector('#editNote').value='Mac 网页消息桥接验证';document.querySelector('[data-action=updateMetadata]').click()")
                 try await wait { model.records.first?.note == "Mac 网页消息桥接验证" && !model.isRunning }
                 try check(try store.load().artifacts.first?.note == "Mac 网页消息桥接验证", "网页编辑通过原生代码持久化")
                 _ = try await js("document.querySelector('[data-action=install]').click()")
@@ -351,8 +362,20 @@ struct MacWebCheck {
                     try await checkPageAlignment(width: width)
                     try check((try await js("document.documentElement.scrollWidth <= innerWidth + 1")) as? Bool == true, "页面不横向溢出 \(width)")
                     try check((try await js("(()=>{const icons=[...document.querySelectorAll('svg.icon')].filter(s=>s.getClientRects().length);return icons.length>0&&icons.every(s=>s.querySelector('use').getBBox().width>0&&s.querySelector('use').getBBox().height>0)})()")) as? Bool == true, "Lucide 图标通过 Mac 本地资源通道实际渲染 \(width)")
-                    let alignment = try await js("(()=>{const s=document.querySelector('.file-details>summary'),a=s.querySelector('.chevron').getBoundingClientRect(),t=s.querySelector('span').getBoundingClientRect(),i=document.querySelector('#editVersion').getBoundingClientRect();return Math.abs(a.y+a.height/2-t.y-t.height/2)<1 && Math.abs(t.x-i.x)<1 && Math.abs(a.right-s.getBoundingClientRect().right)<1})()") as? Bool
-                    try check(alignment == true, "文件详情标题对齐输入框，箭头靠右且垂直居中 \(width)")
+                    let alignment = try await js("""
+                        (() => {
+                            const control = document.querySelector('.file-details .disclosure-inline');
+                            const arrow = control.querySelector('.chevron').getBoundingClientRect();
+                            const trigger = control.getBoundingClientRect();
+                            const selection = document.querySelector('.selection-version').getBoundingClientRect();
+                            const style = getComputedStyle(control);
+                            const inset = parseFloat(style.paddingInlineEnd) + parseFloat(style.borderInlineEndWidth);
+                            return Math.abs(arrow.y + arrow.height / 2 - trigger.y - trigger.height / 2) < 1 &&
+                                Math.abs(trigger.x - selection.x) < 1 &&
+                                Math.abs(arrow.right - (trigger.right - inset)) < 1 && trigger.width < 240;
+                        })()
+                        """) as? Bool
+                    try check(alignment == true, "文件详情标题对齐选中记录，箭头紧跟标题且垂直居中 \(width)")
                     let config = WKSnapshotConfiguration(); config.afterScreenUpdates = false
                     let image = try await view.takeSnapshot(configuration: config)
                     guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff), let png = bitmap.representation(using: .png, properties: [:]) else { throw LocalBuildError.message("无法保存 WebKit 截图") }

@@ -154,11 +154,11 @@ struct ShellWebCheck {
                 let folds = ["#shellProjectFold", "#customResources", "#shellLogFold"]
                 for selector in folds {
                     let fold = "el('\(selector)')"
-                    let summary = "\(fold).querySelector('summary')"
+                    let summary = selector == "#customResources" ? fold : "\(fold).querySelector('summary')"
                     let position = "(()=>{const r=\(summary).getBoundingClientRect();return [r.left,r.top+scrollY]})()"
                     let closed = try await view.evaluateJavaScript(position) as? [Double]
                     _ = try await js("\(summary).click()")
-                    try await wait("\(fold).open && !\(fold).getAnimations().some(a=>a.playState==='running')")
+                    try await wait("\(summary).getAttribute('aria-expanded') === 'true' && !\(fold).getAnimations().some(a=>a.playState==='running')")
                     try check(try await view.evaluateJavaScript(position) as? [Double] == closed,
                               "折叠标题原地展开 \(selector) \(width)")
                 }
@@ -172,12 +172,12 @@ struct ShellWebCheck {
                                        '[aria-labelledby=buildTitle] fieldset', '#shellLogFold'];
                         return {
                             cardsLeft: edge(cards, 'left'), cardsRight: edge(cards, 'right'),
-                            labels: edge(['label[for=branch]', '#architectureLabel', '#signingLabel', 'label[for=project]', 'label[for=key]', '#log'], 'left'),
-                            fields: edge(['#branch','#project','#jsSummary','#kernelSummary','#keySummary','#key','.architecture-options','[data-group=official]'], 'left'),
+                            labels: edge(['label[for=branch]', '#architectureLabel', '#signingLabel', '#shellProjectFold .project-caption', 'label[for=key]', '#log'], 'left'),
+                            fields: edge(['#branch','#shellProjectFold .disclosure-inline','#project','#jsSummary','#kernelSummary','#key','.architecture-options','[data-group=official]'], 'left'),
                             choices: edge(['.architecture-options', '[data-group=official]'], 'right'),
                             buildRow: edge(['[data-group=official]', '#moreBuild', '[data-action=build]'], 'top'),
-                            controlHeights: edge(['.architecture-options .check', '[data-group=official]', '#moreBuild', '[data-action=build]'], 'height'),
-                            actions: edge(['#bumpVersion','[data-action=sync]','[data-action=build]','[data-action=open]'], 'right')
+                            controlHeights: edge(['.architecture-options', '[data-group=official]', '#moreBuild', '[data-action=build]'], 'height'),
+                            actions: edge(['#bumpVersion','[data-action=sync]','[data-action=build]'], 'right')
                         };
                     })()
                     """) as? [String: [Double]] ?? [:]
@@ -187,8 +187,10 @@ struct ShellWebCheck {
                               "壳打包\(name)未对齐 \(width)×\(height)：\(values)")
                 }
                 for selector in folds.reversed() {
-                    _ = try await js("el('\(selector) summary').click()")
-                    try await wait("!el('\(selector)').open")
+                    let summary = selector == "#customResources" ? selector : "\(selector) summary"
+                    let region = selector == "#customResources" ? ".resources-card" : selector
+                    _ = try await js("el('\(summary)').click()")
+                    try await wait("el('\(summary)').getAttribute('aria-expanded') === 'false' && !el('\(region)').getAnimations({subtree:true}).some(a=>a.playState==='running')")
                 }
                 _ = try await js("el('#moreBuild').scrollIntoView({block:'center'})")
                 let coordinates = """
@@ -209,7 +211,8 @@ struct ShellWebCheck {
                     """), "菜单项在窗口内且能实际点击 \(width)×\(height)")
                 _ = try await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
                 try await wait("el('#buildMenu').hidden && document.activeElement===el('#moreBuild')")
-                try check(try await view.evaluateJavaScript(coordinates) as? [Double] == before, "关闭后位置保持 \(width)")
+                let after = try await view.evaluateJavaScript(coordinates) as? [Double]
+                try check(after == before, "关闭后位置保持 \(width)：\(before) → \(after ?? [])")
             }
             @MainActor func checkMenuCommands() async throws {
                 let menu = "el('#buildMenu')"
@@ -254,16 +257,23 @@ struct ShellWebCheck {
             }
             do {
                 try await wait("document.documentElement.dataset.ready === 'true'")
-                try check(try await js("!document.querySelector('#customResources').open && !document.querySelector('#shellProjectFold').open"), "次要配置默认收起")
+                _ = try await js("window.el = s=>document.querySelector(s); true")
+                try check(try await js("el('#customResources').getAttribute('aria-expanded') === 'false' && !el('#shellProjectFold').open"), "次要配置默认收起")
                 _ = try await js("document.querySelector('#bumpVersion').click()")
                 try await wait("document.querySelector('#version').value==='8.12.24'")
                 try check(model.form.version == "8.12.24", "版本递增写回原生表单")
                 model.form.version = "8.12.23"
                 try await wait("document.querySelector('#version').value==='8.12.23'")
                 try check(view.url == MacWebAssets.shellPage, "页面地址")
-                _ = try await js("window.el = s=>document.querySelector(s); true")
                 try check(try await js("el('#version').value==='8.12.23' && el('#key').value==='20261124' && el('#jsAccess').textContent.includes('未检查')"), "初始版本与登录状态")
                 try check(try await js("!el('.version-warning') && el('#jsSummary').textContent.includes('待同步')"), "未同步时不误报")
+                try check(try await js("!el('#buildPreparation').hidden && el('#buildPreparation').textContent.includes('正式版 JS 和 Chrome 内核')"), "待同步时在打包入口说明下一步")
+                try check(try await js("el('#buildOutput').hidden"), "尚无产物时隐藏输出入口")
+                model.output = "/Work/out/fixture-release"
+                try await wait("!el('#buildOutput').hidden && el('#outputName').textContent === 'fixture-release'")
+                try check(try await js("el('#outputCaption').textContent === '未完成的输出' && !el('[data-action=open]').disabled && !el('#shellLogFold').open"), "部分产物在日志收起时也可打开，并标明未完成")
+                model.output = ""
+                try await wait("el('#buildOutput').hidden")
                 model.form.catalog.js = ClientAsset(version: "2.9.1.8", url: "", md5: "")
                 model.form.catalog.kernels = [KernelAsset(platform: "mac", version: "158", url: "", md5: "", date: "20261124")]
                 model.form.kernel = "158"
@@ -304,8 +314,8 @@ struct ShellWebCheck {
                 model.form.catalog.js = ClientAsset(version: "v2.9.1.4", url: "", md5: "")
                 try await wait("!el('#jsSummary .version-warning') && !!el('#kernelSummary .version-warning')")
                 try check(try await js("el('#jsSummary').textContent === '本次使用正式版 JS 2.9.1.4'"), "版本前缀统一后隐藏重复的分支版本")
-                _ = try await js("el('#customResources summary').click()")
-                try await wait("el('#customResources').open && !el('#customResources').getAnimations().length")
+                _ = try await js("el('#customResources').click()")
+                try await wait("el('#customResources').getAttribute('aria-expanded') === 'true' && !el('[data-group=jsMode]').hidden")
                 _ = try await js("el('[data-value=chosen]').click()")
                 try await wait("!el('#kernel').hidden && !el('.version-warning')")
                 _ = try await js("el('#kernelPicker').scrollIntoView({block:'center'});el('#kernelPicker').click()")
@@ -325,7 +335,10 @@ struct ShellWebCheck {
                 try check(try await js("el('#branches').open && el('#results').children.length===1 && el('#results').textContent==='origin/main'"), "分支搜索")
                 _ = try await js("el('#branches').close();el('#showHistory').click()")
                 try check(try await js("el('#history').open && !el('#noHistory').hidden"), "历史弹窗")
-                _ = try await js("el('#history').close();el('[data-value=local]').click()")
+                try check(try await js("document.activeElement===el('#historyTitle') && getComputedStyle(el('#history .dialog-close')).outlineStyle==='none'"), "打包历史打开时关闭按钮无焦点框")
+                _ = try await js("el('#history .dialog-close').click()")
+                try await wait("!el('#history').open && document.activeElement===el('#showHistory')")
+                _ = try await js("el('[data-value=local]').click()")
                 try await wait("!el('#localRow').hidden && !el('.version-warning') && el('#jsSummary').textContent === '请选择本地 JS 文件'")
                 try check(try await js("el('#jsRecordsPicker').matches(':disabled') && el('#jsRecordsMenu').hidden"), "没有可选的本地 JS 历史时禁用下拉")
                 let localJS = output.appendingPathComponent("main.min.js")
@@ -352,9 +365,14 @@ struct ShellWebCheck {
                 try await wait("!el('#kernel').hidden && el('#jsAccess').textContent.includes('需要登录') && el('#kernelAccess').textContent.includes('权限不足')")
                 try check(try await js("el('#jsAccess').dataset.tone === 'warning' && el('#kernelAccess').dataset.tone === 'failure'"), "待登录与无权限使用不同反馈")
                 try await screen(960, 1060, "local")
-                _ = try await js("el('[data-value=catalog]').click();el('[data-field=arm]').click();el('[data-field=intel]').click()")
-                try await wait("el('[data-action=build]').disabled && el('#localRow').hidden")
-                _ = try await js("el('[data-field=arm]').click();el('[data-field=allPlatforms]').click();el('[data-value=true]').click()")
+                _ = try await js("el('[data-value=catalog]').click();el('[data-group=architecture] [data-value=intel]').click()")
+                try await wait("el('#localRow').hidden && el('[data-group=architecture] [data-value=intel]').getAttribute('aria-checked') === 'true'")
+                try check(model.targets == ["mac"], "双架构一次点击切换到 Intel")
+                _ = try await js("""
+                    el('[data-group=architecture] [data-value=arm64]').click();
+                    el('[data-group=allPlatforms] [data-value=true]').click();
+                    el('[data-group=official] [data-value=true]').click();
+                    """)
                 try await wait("!el('[data-action=build]').disabled && el('#signHint').textContent.includes('公证并校验')")
                 _ = try await js("for(const [id,v] of [['#version','8.12.24'],['#key','20261211']]){el(id).value=v;el(id).dispatchEvent(new Event('input'))}")
                 try await Task.sleep(nanoseconds: 200_000_000)
@@ -366,15 +384,17 @@ struct ShellWebCheck {
                 try await Task.sleep(nanoseconds: 200_000_000)
                 try check(model.showConfirmation && !model.busy, "正式包停在原生公证确认")
                 model.showConfirmation = false
-                model.arm = true
-                model.intel = true
+                model.architecture = .both
                 model.form.allPlatforms = false
                 model.form.kernelMode = "latest"
                 model.form.jsMode = "latest"
                 model.jsAccess = .unknown
                 model.kernelAccess = .unknown
-                try await wait("!el('[data-field=allPlatforms]').checked && el('[data-field=intel]').checked")
-                try check(try await js("el('[data-action=prepare]').textContent==='仅导出资源' && el('[data-action=check]').title.includes('不生成安装包')"), "构建操作提示")
+                try await wait("""
+                    el('[data-group=allPlatforms] [data-value=false]').getAttribute('aria-checked') === 'true' &&
+                    el('[data-group=architecture] [data-value=both]').getAttribute('aria-checked') === 'true'
+                    """)
+                try check(try await js("el('#prepareBuildLabel').textContent==='仅导出资源' && el('#checkBuildHint').textContent.includes('签名证书')"), "构建操作提示")
                 admin.mode = .delayed
                 var openedAdmin = false
                 let visibility = model.$showAdmin.sink { if $0 { openedAdmin = true } }
@@ -433,7 +453,7 @@ struct ShellWebCheck {
                 try check(model.showConfirmation && !model.busy, "自动续跑仍需公证确认")
                 model.showConfirmation = false
                 model.form.allPlatforms = false
-                model.arm = false
+                model.architecture = .intel
                 admin.mode = .login
                 model.refresh()
                 try await wait("el('[data-action=showAdmin]').textContent==='继续登录'")

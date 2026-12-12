@@ -80,6 +80,12 @@ try {
     await page.waitForTimeout(260);
     check(await page.locator(selector).evaluate(d => d.open && d.dataset.expanded === 'true' && !d.getAnimations().some(a => a.playState === 'running')), `动画结束状态一致 ${selector}`);
   }
+  await page.locator('.file-details').evaluate(details => {
+    details.querySelector('summary').click();
+    for (const animation of details.getAnimations({ subtree: true })) animation.pause();
+  });
+  await page.waitForFunction(() => !document.querySelector('.file-details').open);
+  check(true, '动画时钟暂停时折叠仍能结束');
   await page.locator('#backupPicker').scrollIntoViewIfNeeded();
   check(await page.evaluate(() => { document.querySelector('#backupPicker').click(); return document.querySelector('#backupMenu').getAnimations().some(a => a.playState === 'running'); }), '下拉菜单淡入');
   await page.waitForTimeout(200);
@@ -102,7 +108,7 @@ try {
   await page.keyboard.press('Escape');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.waitForTimeout(200);
-  check(await page.evaluate(() => { const d = document.querySelector('.file-details'); d.querySelector('summary').click(); return !d.open && !d.getAnimations().some(a => a.playState === 'running'); }), '遵循系统减少动态效果设置');
+  check(await page.evaluate(() => { const d = document.querySelector('.file-details'), wasOpen = d.open; d.querySelector('summary').click(); return d.open !== wasOpen && !d.getAnimations().some(a => a.playState === 'running'); }), '遵循系统减少动态效果设置');
   await page.locator('#tab-build').click();
   const reduced = await page.locator('#projectFold').evaluate(fold => {
     fold.querySelector('summary').click();

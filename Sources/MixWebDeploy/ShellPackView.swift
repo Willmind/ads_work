@@ -130,14 +130,13 @@ final class ShellWebBridge: MacWebChannel {
         case "notifyOnSync":
             guard let enabled = Bool(value) else { throw invalid }
             model.setSyncNotifications(enabled)
-        case "arm", "intel", "official", "allPlatforms":
+        case "architecture":
+            guard let architecture = ShellArchitecture(rawValue: value) else { throw invalid }
+            model.architecture = architecture
+        case "official", "allPlatforms":
             guard let enabled = Bool(value) else { throw invalid }
-            switch field {
-            case "arm": model.arm = enabled
-            case "intel": model.intel = enabled
-            case "official": model.form.official = enabled
-            default: model.form.allPlatforms = enabled
-            }
+            if field == "official" { model.form.official = enabled }
+            else { model.form.allPlatforms = enabled }
         default: throw invalid
         }
     }
@@ -183,7 +182,7 @@ final class ShellWebBridge: MacWebChannel {
             "needsLatestJS": model.needsLatestJS, "needsLatestKernel": model.needsLatestKernel,
             "jsAccess": access(js: true), "kernelAccess": access(js: false),
             "lastSync": date?.formatted(date: .numeric, time: .shortened) ?? "",
-            "arm": model.arm, "intel": model.intel, "allPlatforms": form.allPlatforms, "official": form.official,
+            "architecture": model.architecture.rawValue, "allPlatforms": form.allPlatforms, "official": form.official,
             "outcome": model.outcome.rawValue, "waitingForResume": model.resumeOnReturn != nil || model.showConfirmation,
             "phase": model.phase, "failed": model.failed, "busy": model.busy, "externalBusy": model.otherTaskActive(), "canStart": !model.requiresSelection,
             "syncing": model.isSyncing, "syncFailed": model.syncFailure, "loginNeeded": model.waitingForLogin,
@@ -192,6 +191,8 @@ final class ShellWebBridge: MacWebChannel {
             "syncKernelVersion": model.isSyncing ? model.syncVersions.kernel : "",
             "notifyOnSync": model.notifyOnSync,
             "canRetry": model.retryAction != nil, "log": model.log, "hasOutput": !model.output.isEmpty,
+            "outputName": model.output.isEmpty ? "" : URL(fileURLWithPath: model.output).lastPathComponent,
+            "outputComplete": !model.output.isEmpty && model.history.first?.output == model.output,
             "history": history, "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         ]
     }

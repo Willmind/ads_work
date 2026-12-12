@@ -8,4 +8,4 @@ sources=(Sources/MixWebDeploy/*.swift)
 sources=("${sources[@]:#*/MixWebDeployApp.swift}")
 xcrun swiftc -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macos13.0" \
     -module-cache-path "$dir/module-cache" "${sources[@]}" scripts/workspaces-check.swift -o "$dir/check"
-"$dir/check"
+"$dir/check" "$@"

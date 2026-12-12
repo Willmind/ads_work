@@ -107,7 +107,11 @@ struct ContentView: View {
                     ForEach(Workspace.allCases, id: \.self) { tab in
                         Text(tab.rawValue + (running == tab ? " •" : "")).tag(tab)
                     }
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 430)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .tint(.primary)
+                .fixedSize(horizontal: true, vertical: false)
             }
             ToolbarItem {
                 Button { settingsOpen = true } label: { WorkspaceIcon("settings", fallback: "gearshape") }
@@ -147,7 +151,9 @@ struct ContentView: View {
             catch { return }
             if dismissibleFinish == result { taskOwner = nil }
         }
-        .sheet(isPresented: $settingsOpen) { settings }
+        .sheet(isPresented: $settingsOpen) {
+            WorkspaceSettingsView(server: model, local: localBuild, shell: shell)
+        }
         .sheet(isPresented: $shell.showAdmin, onDismiss: { shell.adminDismissed() }) {
             ShellAdminView(model: shell)
         }
@@ -189,7 +195,7 @@ struct ContentView: View {
             else if failed { WorkspaceIcon("circle-x", fallback: "xmark.circle").foregroundStyle(.red) }
             else if lastCancelled { WorkspaceIcon("circle-minus", fallback: "minus.circle").foregroundStyle(.orange) }
             else { WorkspaceIcon("circle-check", fallback: "checkmark.circle").foregroundStyle(.green) }
-            Text(owner.rawValue).bold()
+            Text(owner.rawValue).fontWeight(.medium)
             Text(message).lineLimit(1).truncationMode(.middle).help(message)
             Spacer()
             if running != nil {
@@ -210,8 +216,8 @@ struct ContentView: View {
                 if owner == .packaging && !shell.output.isEmpty { Button("打开目录") { shell.open(shell.output) } }
                 Button { taskOwner = nil } label: { WorkspaceIcon("x", fallback: "xmark") }.accessibilityLabel("收起任务结果")
             }
-        }.buttonStyle(WorkspaceButtonStyle(compact: true)).font(.callout).padding(.horizontal, 24).padding(.vertical, 8)
-         .frame(maxWidth: 1120).frame(maxWidth: .infinity).background(.bar)
+        }.buttonStyle(WorkspaceButtonStyle(compact: true)).font(.callout).padding(.horizontal, WorkspaceLayout.pageInset).padding(.vertical, WorkspaceLayout.groupGap)
+         .frame(maxWidth: WorkspaceLayout.pageWidth).frame(maxWidth: .infinity).background(.bar)
          .overlay(alignment: .top) { Divider() }
     }
 
@@ -219,85 +225,6 @@ struct ContentView: View {
         let seconds = max(0, Int(date.timeIntervalSince(started)))
         return Text(String(format: "%02d:%02d", seconds / 60, seconds % 60))
             .monospacedDigit().foregroundStyle(.secondary)
-    }
-
-    private func settingsGroup<Rows: View>(_ title: String, icon: String, fallback: String, @ViewBuilder rows: () -> Rows) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                WorkspaceIcon(icon, fallback: fallback).foregroundStyle(.secondary)
-                Text(title).font(.system(size: 14, weight: .semibold))
-            }.frame(minHeight: 20)
-            rows()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
-        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.1)) }
-    }
-
-    private func settingsRow<Fields: View>(_ title: String, @ViewBuilder fields: () -> Fields) -> some View {
-        HStack(spacing: 12) {
-            Text(title).font(.callout).foregroundStyle(.secondary).frame(width: 72, alignment: .leading)
-            HStack(spacing: 8, content: fields)
-        }.frame(minHeight: 32)
-    }
-
-    private func pathSetting(_ title: String, path: String, choose: @escaping () -> Void) -> some View {
-        settingsRow(title) {
-            Text(path.isEmpty ? "尚未选择" : path).lineLimit(1).truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading).help(path)
-            Button(action: choose) {
-                HStack(spacing: 6) { WorkspaceIcon("folder-open", fallback: "folder"); Text("选择…") }
-            }.buttonStyle(WorkspaceButtonStyle()).accessibilityLabel("选择" + title)
-        }
-    }
-
-    private var settings: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text("工作区设置").font(.title2.weight(.semibold))
-                Spacer()
-                Button("完成") { settingsOpen = false }.buttonStyle(WorkspaceButtonStyle(.primary)).keyboardShortcut(.defaultAction)
-            }
-            .padding(.horizontal, 24).padding(.vertical, 16)
-            .background(Color(nsColor: .controlBackgroundColor))
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    settingsGroup("JS 本地管理", icon: "file-code", fallback: "doc.text") {
-                        pathSetting("项目目录", path: localBuild.settings.projectPath) { localBuild.chooseDirectory(isProject: true) }
-                        pathSetting("安装目录", path: localBuild.settings.libraryPath) { localBuild.chooseDirectory(isProject: false) }
-                    }
-                    settingsGroup("服务器分支管理", icon: "git-branch", fallback: "point.3.connected.trianglepath.dotted") {
-                        settingsRow("SSH 主机") {
-                            TextField("SSH 主机", text: $model.settings.host)
-                            Text("端口").font(.callout).foregroundStyle(.secondary).padding(.leading, 4)
-                            TextField("端口", text: $model.settings.port).frame(width: 80)
-                        }
-                        settingsRow("SSH 用户") { TextField("SSH 用户", text: $model.settings.username) }
-                        pathSetting("PEM 私钥", path: model.settings.privateKeyPath) { model.choosePrivateKey() }
-                        settingsRow("项目目录") { TextField("项目目录", text: $model.settings.projectPath) }
-                        settingsRow("菜单选项") {
-                            TextField("第一次菜单选择", text: $model.settings.firstMenuChoice).frame(width: 64)
-                            WorkspaceIcon("arrow-right", fallback: "arrow.right").foregroundStyle(.secondary).accessibilityHidden(true)
-                            TextField("第二次菜单选择", text: $model.settings.secondMenuChoice).frame(width: 64)
-                            Text("对应 Jumpserver 的两次选择").font(.callout).foregroundStyle(.secondary)
-                        }
-                    }
-                    settingsGroup("壳打包", icon: "package", fallback: "shippingbox") {
-                        pathSetting("项目目录", path: shell.form.project) { shell.selectProject() }
-                        settingsRow("资源同步") {
-                            Toggle("完成时通知", isOn: Binding(get: { shell.notifyOnSync }, set: { shell.setSyncNotifications($0) }))
-                        }
-                    }
-                }
-                .textFieldStyle(.roundedBorder)
-                .padding(.horizontal, 24).padding(.vertical, 16)
-            }
-        }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .tint(.primary)
-        .frame(width: 680, height: 630)
     }
 }
 

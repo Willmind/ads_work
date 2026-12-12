@@ -110,14 +110,18 @@ try {
     check(await recentMenu.evaluate(menu => {
       const bounds = menu.getBoundingClientRect();
       const input = document.querySelector('#branch').getBoundingClientRect();
-      return bounds.left === input.left && bounds.right === input.right && bounds.top > input.bottom;
-    }), `下拉框与目标分支输入框对齐 ${width}`);
+      return bounds.width <= 352 && Math.abs(bounds.right - input.right) <= 1 && bounds.top > input.bottom;
+    }), `最近分支收紧并靠近入口 ${width}`);
     const clip = await page.locator('[aria-labelledby=deployTitle]').boundingBox();
     await page.screenshot({ path: path.join(output, `recent-branches-${width}.png`), clip: {
       x: clip.x - 12, y: clip.y - 12, width: clip.width + 24, height: clip.height + 36
     } });
     await page.keyboard.press('Escape');
     check(await recentMenu.isHidden() && await recentToggle.evaluate(e => e === document.activeElement), `历史下拉 Esc 关闭并恢复焦点 ${width}`);
+    await recentToggle.press('ArrowUp');
+    check(await recentMenu.locator('button').last().evaluate(e => e === document.activeElement), `上键打开并定位到最后一项 ${width}`);
+    await page.keyboard.press('Tab');
+    check(await recentMenu.isHidden() && await page.locator('#openBranches').evaluate(e => e === document.activeElement), `Tab 离开列表并前往下一控件 ${width}`);
     await recentToggle.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');

@@ -17,7 +17,7 @@ struct MixWebDeployApp: App {
     @StateObject private var model = AppModel()
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Mix 工作台") {
             WorkspaceWindow(model: model)
                 .frame(minWidth: 960, minHeight: 660)
         }

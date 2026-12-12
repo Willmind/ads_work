@@ -48,9 +48,9 @@ enum RemoteAction: String {
         case .test:
             return "检查连接"
         case .branches:
-            return "刷新分支"
+            return "读取分支列表"
         case .syncBranches:
-            return "同步远程"
+            return "同步远端分支"
         case .pullCurrent: return "拉取当前分支"
         case .deploy:
             return "切换并拉取"
@@ -80,7 +80,7 @@ enum RunStage: String {
         case .connect: return "连接服务器"
         case .project: return "进入项目"
         case .verifyBranch: return "核对当前分支"
-        case .fetch: return "同步远程"
+        case .fetch: return "同步远端分支"
         case .branches: return "读取分支"
         case .check: return "检查工作区"
         case .checkout: return "切换分支"
